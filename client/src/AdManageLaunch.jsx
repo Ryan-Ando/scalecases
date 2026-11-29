@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { LOCAL_LIBRARY_URL, refreshLibrary } from './useCreativeLibrary.js';
 import { creativeKey } from './creativeMatching.js';
 import { ItemCard } from './Disclaimers.jsx';
-import { w } from './disclaimerWorker.js';
+import { w, WORKER_URL, siteLogin } from './disclaimerWorker.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const CAMPAIGN_KEY = 'admanageCampaigns';
@@ -84,19 +84,26 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
 
   // ── State versions through the local disclaimer worker (same render → review → approve flow
   // as the Disclaimers tab; nothing is written to the library until approved) ──
-  const [made, setMade] = useState({});        // ad name → { jobId, idx }
+  const [made, setMade] = useState({});        // ad name → { jobId, idx, kind }  (kind 'prep' = text swaps only, for upload)
   const [workerJobs, setWorkerJobs] = useState({}); // jobId → job
   const [makeErr, setMakeErr] = useState('');
   const [making, setMaking] = useState(false);
+  const [swapsOn, setSwapsOn] = useState(() => localStorage.getItem('launchSwapsOn') !== '0');
+  const [swapList, setSwapList] = useState(null);   // the worker's saved phrase list, e.g. Crash Payout Service → Crash Aid Service
+  useEffect(() => { w('/state').then(s => setSwapList(s.settings?.swaps || [])).catch(() => setSwapList([])); }, []);
   const missing = rows.filter(r => r.needsVersion && !made[r.name]);
   const missingDefault = rows.filter(r => r.needsDefault && !made[r.name]);
+  const isImage = f => /\.(png|jpe?g|webp)$/i.test(f.relativePath);
+  // rows whose file is already the right disclaimer version still need the text swaps applied for upload
+  const needsPrep = rows.filter(r => swapsOn && (swapList?.length ?? 0) > 0 && r.file && !r.problem && isImage(r.file) && !made[r.name]);
 
   // kind 'state': this state's version from the default one; kind 'default': the default version
   // (no state tag in its name) from another state's version
   async function makeVersions(list, kind = 'state') {
     setMaking(true); setMakeErr('');
     try {
-      const { disclaimers } = await w('/state');
+      const { disclaimers, settings } = await w('/state');
+      const swaps = swapsOn ? (settings?.swaps || []) : [];
       const lastFolder = d => (d.parent || '').split(/[\\/]/).filter(Boolean).pop() || '';
       const disc = kind === 'default' ? disclaimers.filter(d => d.default)
         : disclaimers.filter(d => !d.default && lastFolder(d).toUpperCase() === state);
@@ -109,9 +116,28 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
       // inside it; the default disclaimer's destination is the library folder itself
       const base = kind === 'default' ? disc[0].parent.replace(/[\\/]+$/, '') : disc[0].parent.replace(/[\\/]+[^\\/]+[\\/]*$/, '');
       const job = await w('/jobs', { method: 'POST', timeout: 60000,
-        body: { files: list.map(r => `${base}/${r.source.relativePath}`), targets: [{ parent: disc[0].parent, disclaimer_id: disc[0].id }] } });
+        body: { files: list.map(r => `${base}/${r.source.relativePath}`), targets: [{ parent: disc[0].parent, disclaimer_id: disc[0].id }], swaps, site: siteLogin() } });
       setWorkerJobs(j => ({ ...j, [job.id]: job }));
       setMade(m => ({ ...m, ...Object.fromEntries(list.map((r, idx) => [r.name, { jobId: job.id, idx, kind }])) }));
+    } catch (e) {
+      setMakeErr(/fetch|network|load failed/i.test(e.message) ? 'The disclaimer worker is not running on this computer' : e.message);
+    } finally { setMaking(false); }
+  }
+
+  // Text swaps only (AI edit through the site's Gemini route), on files that already carry the
+  // right disclaimer. The result stays in the worker's staging and is uploaded from there after
+  // review; the library is not touched.
+  async function prepareAds(list) {
+    setMaking(true); setMakeErr('');
+    try {
+      const { disclaimers, settings } = await w('/state');
+      const disc = disclaimers[0];
+      if (!disc) throw new Error('No disclaimer saved in the Disclaimers tab library');
+      const job = await w('/jobs', { method: 'POST', timeout: 60000,
+        body: { files: list.map(r => `{creative}/${r.file.relativePath}`), targets: [{ parent: disc.parent, disclaimer_id: disc.id }],
+                swaps: settings?.swaps || [], disclaimer: false, launch_only: true, site: siteLogin() } });
+      setWorkerJobs(j => ({ ...j, [job.id]: job }));
+      setMade(m => ({ ...m, ...Object.fromEntries(list.map((r, idx) => [r.name, { jobId: job.id, idx, kind: 'prep' }])) }));
     } catch (e) {
       setMakeErr(/fetch|network|load failed/i.test(e.message) ? 'The disclaimer worker is not running on this computer' : e.message);
     } finally { setMaking(false); }
@@ -138,16 +164,34 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   useEffect(() => {   // once the library has the state version, the row is fixed: stop tracking it
     const done = Object.keys(made).filter(n => {
       const r = rows.find(x => x.name === n);
+      if (made[n].kind === 'prep') return false;
       return made[n].kind === 'default' ? !!r?.file : r?.stateVersion;
     });
     if (done.length) setMade(m => Object.fromEntries(Object.entries(m).filter(([n]) => !done.includes(n))));
   }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {   // a prep render that found nothing to change needs no review: approve it so the original uploads
+    for (const n of Object.keys(made)) {
+      const it = itemFor(n);
+      if (made[n].kind === 'prep' && it?.status === 'review' && it.result && !it.result.changed) {
+        w(`/jobs/${made[n].jobId}/items/${made[n].idx}/approve`, { method: 'POST', body: {} }).then(() => refreshJobs()).catch(() => {});
+      }
+    }
+  }, [workerJobs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prepState = name => {   // 'ready' | 'pending' | null (no prep needed / not started)
+    const m = made[name]; if (!m || m.kind !== 'prep') return null;
+    const it = itemFor(name);
+    if (!it) return 'pending';
+    if (it.status === 'approved') return 'ready';
+    if (it.status === 'rejected' || it.status === 'error') return 'failed';
+    return 'pending';
+  };
 
   // Campaigns that are off aren't offered
   const liveCampaigns = (setup?.campaigns || []).filter(c => c.status === 'ACTIVE');
   const campaign = liveCampaigns.find(c => c.campaignId === campaignId);
   const template = setup?.templates.find(t => t.id === templateId);
-  const ready = campaign && template && rows.length && rows.every(r => !r.problem) && library.connected && !busy;
+  const prepPending = rows.some(r => prepState(r.name) === 'pending');
+  const ready = campaign && template && rows.length && rows.every(r => !r.problem) && library.connected && !busy && needsPrep.length === 0 && !prepPending;
   const matches = query.trim().length < 2 ? [] : groups
     .filter(g => g.name.toLowerCase().includes(query.trim().toLowerCase()) && !picked.has(g.name)).slice(0, 8);
 
@@ -159,19 +203,29 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   const note = line => setLog(l => [...l, line]);
 
   async function saveDraft() {
-    const ads = rows.map(r => ({ pick: r.name, adName: r.file.name, file: r.file }));
+    // prepared (text-swapped) files come from the worker's staging; the rest from the library
+    const swapped = r => { const m = made[r.name]; const it = itemFor(r.name); return m?.kind === 'prep' && it?.status === 'approved' && it.result?.changed ? m : null; };
+    const ads = rows.map(r => ({ pick: r.name, adName: r.file.name, file: r.file, prep: swapped(r) }));
     const ok = window.confirm(
       `Save ${ads.length} ad${ads.length > 1 ? 's' : ''} as an AdManage draft for "${campaign.name}" (${campaign.accountName})?\n\n` +
       `Each gets its own new empty ad set (copied from the campaign's newest active ad set) right away, with the "${template.name}" copy. ` +
       `The ads only go to Facebook when you launch the draft in AdManage.\n\n` +
-      rows.map(r => `• ${r.file.name} (${r.stateVersion ? `${state} disclaimer` : 'default disclaimer'})`).join('\n'));
+      ads.map(a => { const r = rows.find(x => x.name === a.pick); return `• ${a.file.name} (${r.stateVersion ? `${state} disclaimer` : 'default disclaimer'}${a.prep ? ', text swapped' : ''})`; }).join('\n'));
     if (!ok) return;
     setBusy(true); setLog([]);
     try {
       for (const a of ads) {
-        note(`Uploading ${fileName(a.file)}…`);
-        // From this computer's helper through the browser, or server to server from Google Drive
-        const up = library.source === 'local'
+        note(`Uploading ${fileName(a.file)}${a.prep ? ' (text-swapped version)' : ''}…`);
+        // Swapped: the worker's rendered copy. Otherwise from this computer's helper through the
+        // browser, or server to server from Google Drive
+        const up = a.prep
+          ? await (async () => {
+            const blob = await (await fetch(`${WORKER_URL}/jobs/${a.prep.jobId}/items/${a.prep.idx}/file`, { targetAddressSpace: 'loopback' })).blob();
+            return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}`, {
+              method: 'POST', body: blob, headers: { 'Content-Type': blob.type || 'application/octet-stream' },
+            });
+          })()
+          : library.source === 'local'
           ? await (async () => {
             const blob = await (await fetch(`${LOCAL_LIBRARY_URL}/preview/${a.file.id}`, { targetAddressSpace: 'loopback' })).blob();
             return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}`, {
@@ -227,6 +281,15 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
       </div>
 
       {rows.length === 0 && <div style={{ color: 'var(--text-muted)', marginBottom: 6 }}>Check ads in the table below, or add any creative:</div>}
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }} title="Applied by the AI image edit through the site; review each change before it uploads">
+        <input type="checkbox" checked={swapsOn} onChange={e => { setSwapsOn(e.target.checked); localStorage.setItem('launchSwapsOn', e.target.checked ? '1' : '0'); }} />
+        Text swaps before launch{swapList?.length ? `: ${swapList.map(s => `"${s.find}" → "${s.replace}"`).join(', ')}` : swapList ? ' (none saved in the Disclaimers tab)' : ''}
+      </label>
+      {needsPrep.length > 0 && (
+        <button className="btn btn--sm btn--primary" style={{ marginBottom: 6 }} disabled={making || busy} onClick={() => void prepareAds(needsPrep)}>
+          {making ? 'Starting…' : `Prepare ${needsPrep.length} ad${needsPrep.length > 1 ? 's' : ''} (apply text swaps)`}
+        </button>
+      )}
       {missing.length > 1 && (
         <button className="btn btn--sm" style={{ marginBottom: 6 }} disabled={making || busy} onClick={() => void makeVersions(missing)}>
           {making ? 'Starting…' : `Make all ${missing.length} missing ${state} versions`}
@@ -258,7 +321,9 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
                 <button className="btn btn--sm" disabled={making || busy} onClick={() => void makeVersions([r], 'default')}
                   title={`From ${r.source.relativePath}: replaces its disclaimer with the default one, saved without a state tag in the name`}>Make default version</button>
               )}
-              {item?.status === 'approved' && <span style={{ color: '#15803d', fontSize: 11 }}>approved — appears here within ~2 minutes</span>}
+              {item?.status === 'approved' && made[r.name]?.kind !== 'prep' && <span style={{ color: '#15803d', fontSize: 11 }}>approved — appears here within ~2 minutes</span>}
+              {prepState(r.name) === 'ready' && <span style={{ color: '#15803d', fontSize: 11 }}>{item.result?.changed ? 'text swapped — ready to upload' : 'phrase not in this ad — original will upload'}</span>}
+              {prepState(r.name) === 'failed' && <button className="btn btn--sm" disabled={making || busy} onClick={() => { setMade(m => { const n = { ...m }; delete n[r.name]; return n; }); }}>Prep failed — retry</button>}
             </div>
             {item && item.status !== 'approved' && (
               <div style={{ marginTop: 6 }}><ItemCard job={workerJobs[made[r.name].jobId]} item={item} onChanged={() => void refreshJobs()} /></div>
@@ -277,7 +342,7 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
           {busy ? 'Saving…' : `Save ${rows.length || ''} as AdManage draft`}
         </button>
         <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
-          {!campaign ? 'Check a campaign. ' : ''}{!template ? 'No copy template. ' : ''}{!library.connected ? 'Creative library not connected. ' : ''}{rows.some(r => r.problem) ? 'Fix or remove the ads marked in red. ' : ''}
+          {!campaign ? 'Check a campaign. ' : ''}{!template ? 'No copy template. ' : ''}{!library.connected ? 'Creative library not connected. ' : ''}{rows.some(r => r.problem) ? 'Fix or remove the ads marked in red. ' : ''}{needsPrep.length ? 'Prepare the ads (text swaps) first. ' : prepPending ? 'Review the text swaps above. ' : ''}
         </span>
       </div>
       {log.length > 0 && <div style={{ marginTop: 8, lineHeight: 1.5 }}>{log.map((l, i) => <div key={i}>{l}</div>)}</div>}

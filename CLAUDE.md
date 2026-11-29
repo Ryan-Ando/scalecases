@@ -61,3 +61,11 @@ plays no part; the ads live on the user's disk and rendering needs ffmpeg.
   visible in the first 5 s). Before changing them, re-run the byte-identical regression against
   the approved outputs in `CA/new disclaimer` (see README there).
 - Fonts: Segoe UI on Windows; bundled Selawik (same metrics, OFL) elsewhere.
+- **Text swaps** (image ads): `text_swap.py` locates a phrase by OCR (RapidOCR); `ai_swap.py` has
+  Gemini redraw it through the site server's `/api/variations/generate` (the tab passes its login
+  as `site`, kept in worker memory only) and lifts only the changed pixels back; local word
+  renderer is the fallback. Default list in shared settings (`swaps`). The Relaunch launcher
+  (AdManageLaunch.jsx, used by the state cards and Launch any ad) applies the swaps when making
+  state/default versions and, for files that already have the right disclaimer, through a
+  `launch_only` worker job whose output is uploaded from staging (`/jobs/{id}/items/{i}/file`),
+  never written to the library. Worker paths accept `{creative}/<relativePath>`.

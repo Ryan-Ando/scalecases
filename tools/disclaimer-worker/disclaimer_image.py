@@ -212,11 +212,13 @@ def run_image(path, text, out_path, opts=None):
         im, swap_info = apply_swaps(im, swaps, opts, log, flags)
         if os.path.abspath(out_path) == os.path.abspath(path):
             raise ValueError("output path equals the source path")
+        if not swap_info:
+            flags.append("swap_not_found")
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         im.save(out_path)
         W, H = im.size
         return dict(kind="image", W=W, H=H, method="none", band=None, x=None, bg=None, text_color=None, font_px=None, lines=0,
-                    flags=flags, log=log, out_path=out_path, ranges=[], text_swaps=swap_info)
+                    flags=flags, log=log, out_path=out_path, ranges=[], text_swaps=swap_info, changed=bool(swap_info))
     rgb = np.array(im)
     gray = np.array(im.convert("L"))
     H, W = gray.shape
@@ -291,7 +293,7 @@ def run_image(path, text, out_path, opts=None):
     return dict(kind="image", W=W, H=H, method=method, band=[int(y0), int(y1)], x=[int(x0), int(x1)],
                 bg=[int(v) for v in bg], text_color=[int(v) for v in text_color], font_px=size,
                 lines=len(lines), flags=flags, log=log, out_path=out_path,
-                ranges=[dict(region="bottom", band=[int(y0), int(y1)], method=method)], text_swaps=swap_info)
+                ranges=[dict(region="bottom", band=[int(y0), int(y1)], method=method)], text_swaps=swap_info, changed=True)
 
 
 def apply_swaps(im, swaps, opts, log, flags):

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import './disclaimers.css';
-import { w, WORKER_URL } from './disclaimerWorker.js';
+import { w, WORKER_URL, siteLogin } from './disclaimerWorker.js';
 import HelperSetup from './HelperSetup.jsx';
 
 
@@ -13,11 +13,6 @@ async function upload(file) {
   return data;
 }
 
-// The site login the helper uses for the server's Gemini route (AI text swaps). Kept in the
-// helper's memory only.
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-const siteLogin = () => ({ base: API_BASE, token: localStorage.getItem('sc_auth_token') || '' });
-
 const FLAG_LABELS = {
   text_swapped: 'text swapped',
   ai_swap_unverified: 'AI text swap: OCR could not confirm the new wording — check closely',
@@ -28,6 +23,7 @@ const FLAG_LABELS = {
   swap_unlocated: 'phrase found by OCR but its words could not be located',
   swap_no_font: 'no matching font for the swapped word',
   swap_video_unsupported: 'text swaps are not applied to video yet',
+  swap_not_found: 'phrase not found in this ad — file unchanged',
   inserted_opening: 'no opening disclaimer found, one was added (first 5s)',
   samples_disagree: 'sampled frames disagreed on method',
   multiple_ranges: 'more than one disclaimer range',

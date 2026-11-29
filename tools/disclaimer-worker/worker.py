@@ -102,7 +102,8 @@ def resolve_path(p):
     p = (p or "").strip()
     if not p:
         return ""
-    for key, base in (("{root}", library_root()), ("{data}", DATA)):
+    creative = getattr(globals().get("creative_library"), "root", "") or ""
+    for key, base in (("{root}", library_root()), ("{data}", DATA), ("{creative}", creative)):
         if p.startswith(key):
             rest = p[len(key):].replace("\\", "/").lstrip("/")
             p = os.path.join(base, *rest.split("/")) if rest else base
@@ -937,6 +938,7 @@ async def create_job(req: Request):
                               for s in (b["swaps"] or []) if (s.get("find") or "").strip()]
     if b.get("disclaimer") is False:
         overrides["disclaimer"] = False
+    launch_only = bool(b.get("launch_only"))      # output stays in staging for the launcher; nothing is written to the library
     if not files or not targets:
         raise HTTPException(400, "files and targets are required")
     for f in files:
@@ -950,9 +952,12 @@ async def create_job(req: Request):
     for t in targets:
         disc = find_disclaimer(t["disclaimer_id"])
         for f in files:
-            items.append(build_item(jid, len(items), f, t["parent"], disc, overrides))
-        remember_parent(t["parent"])
-    job = {"id": jid, "created": now(), "items": items}
+            it = build_item(jid, len(items), f, t["parent"], disc, overrides)
+            if launch_only:
+                it["launch_only"] = True; it["out_name"] = it["name"]; it["out_path"] = None
+            items.append(it)
+        if not launch_only: remember_parent(t["parent"])
+    job = {"id": jid, "created": now(), "items": items, **({"launch_only": True} if launch_only else {})}
     with lock:
         state["jobs"].insert(0, job); state["jobs"] = state["jobs"][:60]; persist("jobs")
     for it in items:
@@ -989,9 +994,15 @@ def approve(jid: str, idx: int):
     job = find_job(jid); item = job["items"][idx]
     if item["status"] != "review":
         raise HTTPException(400, f"item is {item['status']}, not awaiting review")
-    staging = resolve_path(item.get("staging")); out_path = resolve_path(item["out_path"]); src = resolve_path(item["src"])
+    staging = resolve_path(item.get("staging")); src = resolve_path(item["src"])
     if not staging or not os.path.exists(staging):
         raise HTTPException(400, "staged output is missing on this machine (Drive still syncing?); wait or re-render it")
+    if item.get("launch_only"):
+        # the launcher fetches the file from staging and uploads it; the library is untouched
+        item["status"] = "approved"; item["approved"] = now()
+        with lock: persist("jobs")
+        return item
+    out_path = resolve_path(item["out_path"])
     if os.path.abspath(out_path) == os.path.abspath(src):
         raise HTTPException(400, "output would overwrite the source")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
@@ -1039,6 +1050,16 @@ async def rerender(jid: str, idx: int, req: Request):
     persist("jobs")
     work_q.put((jid, idx))
     return item
+
+
+@app.get("/jobs/{jid}/items/{idx}/file")
+def item_file(jid: str, idx: int):
+    """The rendered output of a launch-only item (for the Relaunch launcher to upload)."""
+    job = find_job(jid); item = job["items"][idx]
+    p = resolve_path(item.get("staging")) if item.get("launch_only") else resolve_path(item.get("out_path"))
+    if not p or not os.path.exists(p):
+        raise HTTPException(404, "no rendered file for this item")
+    return FileResponse(p, filename=item["out_name"])
 
 
 @app.get("/preview/{jid}/{idx}/{name}")
