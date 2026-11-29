@@ -202,8 +202,21 @@ def run_image(path, text, out_path, opts=None):
     font_path = FONT_BOLD if opts.get("bold") else FONT_REG
     frost_white = float(opts.get("frost_white", FROST_WHITE))
     log, flags = [], []
+    swaps = [s for s in (opts.get("swaps") or []) if (s.get("find") or "").strip()]
+    do_disclaimer = opts.get("disclaimer", True) is not False
 
     im = Image.open(path).convert("RGB")
+    if not do_disclaimer:
+        if not swaps:
+            raise ValueError("nothing to do: disclaimer replacement is off and there are no text swaps")
+        im, swap_info = apply_swaps(im, swaps, opts, log, flags)
+        if os.path.abspath(out_path) == os.path.abspath(path):
+            raise ValueError("output path equals the source path")
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        im.save(out_path)
+        W, H = im.size
+        return dict(kind="image", W=W, H=H, method="none", band=None, x=None, bg=None, text_color=None, font_px=None, lines=0,
+                    flags=flags, log=log, out_path=out_path, ranges=[], text_swaps=swap_info)
     rgb = np.array(im)
     gray = np.array(im.convert("L"))
     H, W = gray.shape
@@ -269,13 +282,42 @@ def run_image(path, text, out_path, opts=None):
         y += lh
     if os.path.abspath(out_path) == os.path.abspath(path):
         raise ValueError("output path equals the source path")
+    log.append(f"method={method} font={size}px lines={len(lines)} text_colour={text_color}")
+    swap_info = []
+    if swaps:
+        out, swap_info = apply_swaps(out, swaps, opts, log, flags)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     out.save(out_path)
-    log.append(f"method={method} font={size}px lines={len(lines)} text_colour={text_color}")
     return dict(kind="image", W=W, H=H, method=method, band=[int(y0), int(y1)], x=[int(x0), int(x1)],
                 bg=[int(v) for v in bg], text_color=[int(v) for v in text_color], font_px=size,
                 lines=len(lines), flags=flags, log=log, out_path=out_path,
-                ranges=[dict(region="bottom", band=[int(y0), int(y1)], method=method)])
+                ranges=[dict(region="bottom", band=[int(y0), int(y1)], method=method)], text_swaps=swap_info)
+
+
+def apply_swaps(im, swaps, opts, log, flags):
+    """Replace phrases anywhere in the image. AI edit (Gemini via the site's server) first, the
+    local word renderer as the fallback. Returns (image, [{find, replace, box}])."""
+    mode = opts.get("swap_mode") or "ai"
+    proxy = opts.get("site") or None
+    info = []
+    for sw in swaps:
+        find, repl = sw["find"].strip(), (sw.get("replace") or "").strip()
+        done = False
+        if mode != "local":
+            try:
+                import ai_swap
+                im, boxes = ai_swap.ai_swap(im, find, repl, log, flags, proxy=proxy)
+                for b in boxes: info.append(dict(find=find, replace=repl, box=b, how="ai"))
+                done = bool(boxes) or f'ai swap: "{find}" not found' in log[-1:]
+            except Exception as e:
+                flags.append("ai_swap_failed"); log.append(f"ai swap failed ({e}); using the local renderer")
+        if not done:
+            import text_swap
+            im, sinfo = text_swap.swap_text(im, [dict(find=find, replace=repl)], log, flags)
+            for s in sinfo["swaps"]: info.append(dict(find=find, replace=repl, box=s["box"], how="local"))
+            if any(f in flags for f in ("swap_rerender_run",)):
+                flags.append("swap_check")
+    return im, info
 
 
 if __name__ == "__main__":

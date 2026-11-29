@@ -214,6 +214,9 @@ def run_video(path, text, out_path, opts=None):
     insert_opening = opts.get("insert_opening", True)
     opening_seconds = float(opts.get("opening_seconds", 5) or 5)
     log, flags = [], []
+    if opts.get("swaps"):
+        flags.append("swap_video_unsupported")
+        log.append("text swaps are not applied to video yet; only the disclaimer was replaced")
 
     name = os.path.basename(path)
     W, H, fps, nframes = probe(path)

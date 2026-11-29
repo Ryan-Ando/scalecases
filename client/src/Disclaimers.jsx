@@ -13,7 +13,21 @@ async function upload(file) {
   return data;
 }
 
+// The site login the helper uses for the server's Gemini route (AI text swaps). Kept in the
+// helper's memory only.
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+const siteLogin = () => ({ base: API_BASE, token: localStorage.getItem('sc_auth_token') || '' });
+
 const FLAG_LABELS = {
+  text_swapped: 'text swapped',
+  ai_swap_unverified: 'AI text swap: OCR could not confirm the new wording — check closely',
+  ai_swap_nochange: 'AI text swap: the model returned the image unchanged',
+  ai_swap_failed: 'AI text swap failed, local renderer used',
+  swap_check: 'local text swap re-rendered a whole run of words — check wording and font',
+  swap_check_spacing: 'local text swap could not close the gap after the new word',
+  swap_unlocated: 'phrase found by OCR but its words could not be located',
+  swap_no_font: 'no matching font for the swapped word',
+  swap_video_unsupported: 'text swaps are not applied to video yet',
   inserted_opening: 'no opening disclaimer found, one was added (first 5s)',
   samples_disagree: 'sampled frames disagreed on method',
   multiple_ranges: 'more than one disclaimer range',
@@ -164,7 +178,7 @@ export function ItemCard({ job, item, onChanged }) {
   }
   async function act(kind, body) {
     setBusy(kind); setErr('');
-    try { await w(`/jobs/${job.id}/items/${item.idx}/${kind}`, { method: 'POST', body: body || {} }); onChanged(); }
+    try { await w(`/jobs/${job.id}/items/${item.idx}/${kind}`, { method: 'POST', body: { ...(body || {}), site: siteLogin() } }); onChanged(); }
     catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
   const res = item.result;
@@ -172,7 +186,11 @@ export function ItemCard({ job, item, onChanged }) {
   const url = n => `${WORKER_URL}/preview/${job.id}/${item.idx}/${n}?t=${item.finished || ''}`;
   const groups = useMemo(() => {
     if (!res) return [];
-    if (res.kind === 'image') return [{ title: 'Disclaimer band', shots: [['before', 'Before'], ['after', 'After']] }];
+    if (res.kind === 'image') {
+      const g = res.band ? [{ title: 'Disclaimer band', shots: [['before', 'Before'], ['after', 'After']] }] : [];
+      (res.text_swaps || []).forEach((s, i) => g.push({ title: `Text swap: "${s.find}" → "${s.replace}" (${s.how === 'ai' ? 'AI edit' : 'local render'})`, shots: [[`swap${i}_before`, 'Before'], [`swap${i}_after`, 'After']] }));
+      return g;
+    }
     return (res.ranges || []).map((r, i) => ({
       title: `${r.region} range, frames ${r.a}–${r.b} (${(r.a / res.fps).toFixed(2)}s–${((r.b + 1) / res.fps).toFixed(2)}s)`,
       shots: [[`r${i}_before`, 'Before (mid)'], [`r${i}_after`, 'After (mid)'], [`r${i}_last`, 'Last disclaimer frame'], [`r${i}_next`, 'First clean frame']],
@@ -298,6 +316,13 @@ function Process({ disclaimers, settings, online, onStarted }) {
   const [ovOpen, setOvOpen] = useState(false);
   const [ov, setOv] = useState(DEFAULT_OV);
   const [busy, setBusy] = useState(false);
+  const [swaps, setSwaps] = useState(() => (settings.swaps?.length ? settings.swaps : [{ find: 'Crash Payout Service', replace: 'Crash Aid Service' }]).map(s => ({ ...s, on: true })));
+  const [doDisclaimer, setDoDisclaimer] = useState(true);
+  const [swapMsg, setSwapMsg] = useState('');
+  async function saveSwaps() {
+    try { await w('/settings', { method: 'PUT', body: { swaps: swaps.filter(s => s.find.trim()).map(({ find, replace }) => ({ find, replace })) } }); setSwapMsg('Saved as the default list.'); }
+    catch (e) { setSwapMsg(e.message); }
+  }
   const [err, setErr] = useState('');
   const [drop, setDrop] = useState({ over: false, busy: 0, msg: '' });
   // first saved disclaimer is the default for any target that has not chosen one; a target
@@ -329,7 +354,9 @@ function Process({ disclaimers, settings, online, onStarted }) {
     try {
       const t = targets.map(x => ({ parent: parentFor(x), disclaimer_id: discFor(x) })).filter(x => x.parent && x.disclaimer_id);
       if (!files.length || !t.length) throw new Error('Add at least one file and one destination with a disclaimer.');
-      await w('/jobs', { method: 'POST', body: { files, targets: t, overrides: toWorkerOverrides(ov, 'video') } });
+      const activeSwaps = swaps.filter(s => s.on && s.find.trim()).map(({ find, replace }) => ({ find, replace }));
+      if (!doDisclaimer && !activeSwaps.length) throw new Error('Turn the disclaimer back on or add at least one text swap.');
+      await w('/jobs', { method: 'POST', body: { files, targets: t, overrides: toWorkerOverrides(ov, 'video'), swaps: activeSwaps, disclaimer: doDisclaimer, site: siteLogin() } });
       setFiles([]); onStarted();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
@@ -386,7 +413,26 @@ function Process({ disclaimers, settings, online, onStarted }) {
         {!disclaimers.length && <div className="dz-err">No disclaimers yet. Add one in Library.</div>}
       </section>
       <section className="dz-panel">
-        <h3>3 · Render</h3>
+        <h3>3 · Text swaps (images)</h3>
+        <div className="dz-muted dz-small">Replace a phrase wherever it appears in an image ad: the helper finds it by OCR, has the AI image model redraw just those words, lifts only the changed pixels back onto the original, and checks the result by OCR. Video ads are not covered yet.</div>
+        {swaps.map((s, i) => (
+          <div key={i} className="dz-row">
+            <label className="dz-check"><input type="checkbox" checked={s.on} onChange={e => setSwaps(ss => ss.map((x, j) => j === i ? { ...x, on: e.target.checked } : x))} /></label>
+            <input className="settings-input dz-grow" placeholder="Find, e.g. Crash Payout Service" value={s.find} onChange={e => setSwaps(ss => ss.map((x, j) => j === i ? { ...x, find: e.target.value } : x))} />
+            <span className="dz-arrow">→</span>
+            <input className="settings-input dz-grow" placeholder="Replace with" value={s.replace} onChange={e => setSwaps(ss => ss.map((x, j) => j === i ? { ...x, replace: e.target.value } : x))} />
+            <button className="btn btn--sm" onClick={() => setSwaps(ss => ss.filter((_, j) => j !== i))}>✕</button>
+          </div>
+        ))}
+        <div className="dz-row">
+          <button className="btn btn--sm" onClick={() => setSwaps(ss => [...ss, { find: '', replace: '', on: true }])}>+ Another phrase</button>
+          <button className="btn btn--sm" onClick={saveSwaps}>Save as default list</button>
+          <label className="dz-check"><input type="checkbox" checked={doDisclaimer} onChange={e => setDoDisclaimer(e.target.checked)} /> Also replace the disclaimer</label>
+          <span className="dz-muted dz-small">{swapMsg}</span>
+        </div>
+      </section>
+      <section className="dz-panel">
+        <h3>4 · Render</h3>
         <button className="btn btn--sm" onClick={() => setOvOpen(o => !o)}>{ovOpen ? 'Hide' : 'Default overrides for this batch'}</button>
         {ovOpen && <Overrides kind="video" value={ov} onChange={setOv} />}
         <div className="dz-row">

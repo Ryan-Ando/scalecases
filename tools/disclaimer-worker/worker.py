@@ -49,7 +49,10 @@ DEFAULT_SETTINGS = {                 # shared (synced) settings
     "tags": ["LSS CA", "CA LSS", "LSS CO", "CO LSS", "C-L"],
     "out_folder": "new disclaimer",
     "recent_parents": [],
+    "swaps": [{"find": "Crash Payout Service", "replace": "Crash Aid Service"}],   # phrases replaced anywhere in an ad
 }
+SITE = {}                            # {base, token}: the site login the tab passes along, kept in memory only;
+                                     # lets the helper use the server's Gemini route for AI text swaps
 DEFAULT_LOCAL = {                    # machine-local settings
     "library_root": "",      # this machine's path to the synced ad library (a Shared Drive or "My Drive"); "{root}" in paths expands to it
     "machine_id": "",        # stable id for this machine's sync files (host names can change)
@@ -550,11 +553,18 @@ def make_previews(item):
     previews = []
     W, H = res["W"], res["H"]
     if res["kind"] == "image":
-        y0, y1 = res["band"]
-        cy0 = max(0, y0 - int(H * 0.06)); cy1 = min(H, y1 + int(H * 0.02) + 1)
-        for tag, path in (("before", src), ("after", out)):
-            im = Image.open(path).convert("RGB")
-            im.crop((0, cy0, W, cy1)).save(os.path.join(pdir, f"{tag}.png")); previews.append(tag)
+        if res.get("band"):
+            y0, y1 = res["band"]
+            cy0 = max(0, y0 - int(H * 0.06)); cy1 = min(H, y1 + int(H * 0.02) + 1)
+            for tag, path in (("before", src), ("after", out)):
+                im = Image.open(path).convert("RGB")
+                im.crop((0, cy0, W, cy1)).save(os.path.join(pdir, f"{tag}.png")); previews.append(tag)
+        # one before/after pair per text swap, cropped around the changed words with context
+        for i, sw in enumerate(res.get("text_swaps") or []):
+            x0, y0, x1, y1 = sw["box"]; pad = max(24, (y1 - y0) * 2)
+            crop = (max(0, x0 - pad * 3), max(0, y0 - pad), min(W, x1 + pad * 3), min(H, y1 + pad))
+            for tag, path in (("before", src), ("after", out)):
+                Image.open(path).convert("RGB").crop(crop).save(os.path.join(pdir, f"swap{i}_{tag}.png")); previews.append(f"swap{i}_{tag}")
         im = Image.open(out).convert("RGB"); im.thumbnail((420, 420)); im.save(os.path.join(pdir, "full.png")); previews.append("full")
     else:
         for i, rg in enumerate(res["ranges"]):
@@ -613,7 +623,9 @@ def run_item(jid, idx, item):
         ext = os.path.splitext(item["out_name"])[1]
         staging = os.path.join(STAGING, f"{jid}_{idx}{ext}")
         fn = dimg.run_image if item["kind"] == "image" else dvid.run_video
-        res = fn(src, item["text"], staging, item.get("overrides") or {})
+        opts = dict(item.get("overrides") or {})
+        if SITE: opts["site"] = dict(SITE)          # never persisted with the job
+        res = fn(src, item["text"], staging, opts)
         work = {**item, "src": src, "staging": staging, "result": res}
         make_previews(work)
         fields = {"staging": portable_path(staging), "result": res, "flags": list(res.get("flags", [])),
@@ -762,11 +774,20 @@ async def put_settings(req: Request):
     with lock:
         for k in ("tags", "out_folder", "recent_parents"):
             if k in b: state["settings"][k] = b[k]
+        if "swaps" in b:
+            state["settings"]["swaps"] = [{"find": (s.get("find") or "").strip(), "replace": (s.get("replace") or "").strip()}
+                                          for s in (b["swaps"] or []) if (s.get("find") or "").strip()]
         persist("settings")
         if "library_root" in b:
             state["local"]["library_root"] = (b["library_root"] or "").strip() or guess_library_root()
             save_local(); choose_data_dir()
     return {**state["settings"], **state["local"]}
+
+
+def remember_site(site):
+    """Keep the tab's site login (base URL + token) in memory for the server's Gemini route."""
+    if isinstance(site, dict) and site.get("base") and site.get("token"):
+        SITE.update({"base": str(site["base"]).rstrip("/"), "token": str(site["token"])})
 
 
 def remember_parent(parent):
@@ -909,7 +930,13 @@ async def create_job(req: Request):
     b = await req.json()
     files = [resolve_path(f) for f in b.get("files") or []]
     targets = [{**t, "parent": resolve_path(t.get("parent"))} for t in (b.get("targets") or [])]
-    overrides = b.get("overrides") or {}
+    overrides = dict(b.get("overrides") or {})
+    remember_site(b.get("site"))
+    if "swaps" in b:
+        overrides["swaps"] = [{"find": (s.get("find") or "").strip(), "replace": (s.get("replace") or "").strip()}
+                              for s in (b["swaps"] or []) if (s.get("find") or "").strip()]
+    if b.get("disclaimer") is False:
+        overrides["disclaimer"] = False
     if not files or not targets:
         raise HTTPException(400, "files and targets are required")
     for f in files:
@@ -1001,7 +1028,9 @@ async def rerender(jid: str, idx: int, req: Request):
     if stg and os.path.exists(stg):
         try: os.remove(stg)
         except OSError: pass
-    item["overrides"] = b.get("overrides") or {}
+    remember_site(b.get("site"))
+    keep = {k: v for k, v in (item.get("overrides") or {}).items() if k in ("swaps", "disclaimer")}   # job-level choices survive a re-render
+    item["overrides"] = {**keep, **(b.get("overrides") or {})}
     disc = next((d for d in state["disclaimers"] if d["id"] == item["disclaimer_id"]), None)
     if disc:
         item["text"] = disc["text"]; item["version"] = disc["version"]

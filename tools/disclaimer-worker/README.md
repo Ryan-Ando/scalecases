@@ -105,3 +105,16 @@ machine against the same shared folder.
 The worker binds to loopback only and accepts requests only from the Scale Cases site origins
 (production and the Vite dev server). It can read and write any folder the Windows user can,
 which is the point: you choose the destination in the tab. Do not expose the port.
+
+## Text swaps (image ads)
+
+The Process panel can replace a phrase wherever it appears in an image ad (default list:
+"Crash Payout Service" → "Crash Aid Service", editable and saved in the shared settings).
+`text_swap.py` finds the phrase by OCR (RapidOCR, ONNX, no GPU) even when OCR drops spaces or
+the phrase breaks across lines. `ai_swap.py` then has the Gemini image-edit model redraw a crop
+around those words (through the site server's `/api/variations/generate` route, using the login
+the tab passes along, so no key is needed on the machine), lifts only the pixels the model
+changed back onto the original, and re-checks the result by OCR. If the AI route is unavailable
+or fails, `text_swap.py` re-renders only the changed words itself (font/size/weight matched by
+rendering the old word with every candidate font; colour and outline sampled from it) and
+closes up the words after. Flags mark anything worth a close look. Video ads are not covered.

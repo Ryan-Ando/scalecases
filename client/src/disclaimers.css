@@ -7,7 +7,7 @@
 .dz code { font-family: var(--mono); font-size: 11px; background: var(--bg); padding: 1px 5px; border-radius: 4px; }
 .dz-subnav { display: flex; gap: 4px; margin: 14px 0 18px; flex-wrap: wrap; }
 .dz-grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
-@media (min-width: 1100px) { .dz-grid { grid-template-columns: 1fr 1fr; } .dz-grid > .dz-panel:nth-child(3) { grid-column: 1 / -1; } }
+@media (min-width: 1100px) { .dz-grid { grid-template-columns: 1fr 1fr; } .dz-grid > .dz-panel:nth-child(n+3) { grid-column: 1 / -1; } }
 .dz-panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .dz-panel h3 { font-size: 14px; font-weight: 700; margin: 0; }
 .dz-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
