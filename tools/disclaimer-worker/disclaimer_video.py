@@ -110,14 +110,28 @@ def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, 
         else:
             band = img.find_disclaimer_band(gray)
         if band is None: continue
-        runs.append(text_runs(gray, band[0], band[1]))
+        rr = text_runs(gray, band[0], band[1])
+        # a sampled frame that shows a caption instead of the disclaimer (few, big lines) must not
+        # widen the band: the range may outlast the disclaimer and run into a caption below it
+        real = [x for x in rr if x >= 3]      # 1-2 px runs are stray edges, not text lines
+        if strict and (len(real) < 4 or (real and float(np.median(real)) > 0.016 * H)):
+            continue
+        runs.append(rr)
         y0, y1 = band
         pad = max(4, int(H * 0.004)); y0 = max(0, y0 - pad); y1 = min(H - 1, y1 + pad)
         m, bg, tc, (x0, x1), _ = img.analyze(fr, y0, y1)
         bands.append((y0, y1)); methods.append(m); bgs.append(bg); xs.append((x0, x1)); texts.append(tc)
         grays.append(gray); frames.append(fr)
     if not bands:
-        return None
+        return "caption (no sampled frame shows a block of small text)" if strict else None
+    # band = the frames that agree with the median; an outlier (a frame where the layout differs)
+    # is dropped rather than unioned, which is what blew the band up to caption size
+    my0 = float(np.median([b[0] for b in bands])); my1 = float(np.median([b[1] for b in bands]))
+    keep = [i for i, (b0, b1) in enumerate(bands) if min(b1, my1) - max(b0, my0) >= 0.5 * (my1 - my0)]
+    if keep and len(keep) < len(bands):
+        bands = [bands[i] for i in keep]; methods = [methods[i] for i in keep]; bgs = [bgs[i] for i in keep]
+        xs = [xs[i] for i in keep]; texts = [texts[i] for i in keep]; grays = [grays[i] for i in keep]
+        frames = [frames[i] for i in keep]; runs = [runs[i] for i in keep]
     y0 = min(bb[0] for bb in bands); y1 = max(bb[1] for bb in bands)
     if strict:
         if region == "bottom" and y1 < 0.93 * H:
@@ -190,13 +204,33 @@ def render_text(text, W, H, r, font_path):
     return ov, size, len(lines)
 
 
-def detect_ranges(path, W, H, regions=("bottom", "top")):
+def detect_ranges(path, W, H, regions=("bottom", "top"), keep_strips=None):
     found = []
     for region in regions:
         strips = decode_strip(path, W, H, region)
+        if keep_strips is not None: keep_strips[region] = strips
         scores = np.array([thin_bright_score(s) for s in strips])
         found += [dict(region=region, a=int(a), b=int(b)) for a, b in presence_ranges(scores)]
     return found
+
+
+def trim_range(strips, region, a, b, y0, y1, W, H, rel=0.35):
+    """Shrink frames a..b to those where the disclaimer BAND itself holds small bright text.
+    The presence scan looks at the whole edge strip, so a caption that appears right after the
+    disclaimer (or overlaps its last frames) keeps the range alive past the disclaimer's end."""
+    sh = int(H * STRIP_FRAC); top = H - sh if region == "bottom" else 0
+    scale = strips.shape[2] / W
+    r0 = int(max(0, (y0 - top) * scale)); r1 = int(min(strips.shape[1], (y1 + 1 - top) * scale))
+    if r1 - r0 < 3:
+        return a, b
+    sc = np.array([thin_bright_score(strips[n][r0:r1]) for n in range(a, b + 1)])
+    if sc.max() <= 0:
+        return a, b
+    thr = float(np.percentile(sc[sc > 0], 90)) * rel
+    on = np.where(sc >= thr)[0]
+    if len(on) == 0:
+        return a, b
+    return a + int(on[0]), a + int(on[-1])
 
 
 def run_video(path, text, out_path, opts=None):
@@ -220,13 +254,15 @@ def run_video(path, text, out_path, opts=None):
 
     name = os.path.basename(path)
     W, H, fps, nframes = probe(path)
+    strips_by_region = {}
     if manual:
         ranges = [dict(region=r.get("region", "bottom"), a=int(r["a"]), b=int(r["b"])) for r in manual]
         flags.append("manual_ranges")
         log.append("using manually specified ranges")
     else:
         regions = ("bottom", "top") if region_opt == "auto" else (region_opt,)
-        ranges = detect_ranges(path, W, H, regions)
+        strips_by_region = {}
+        ranges = detect_ranges(path, W, H, regions, keep_strips=strips_by_region)
     log.append(f"{W}x{H} {fps:g}fps {nframes} frames; text detected: "
                + (", ".join(f"{r['region']} {r['a']}-{r['b']} ({r['a']/fps:.2f}s-{(r['b']+1)/fps:.2f}s)" for r in ranges) or "none"))
 
@@ -317,6 +353,11 @@ def run_video(path, text, out_path, opts=None):
             flags.append("range_unlocated"); continue
         if isinstance(r, str):
             rejected.append(dict(region=region, a=a, b=b, reason=r)); continue
+        if not manual and region in strips_by_region:
+            ta, tb = trim_range(strips_by_region[region], region, a, b, r["y0"], r["y1"], W, H)
+            if (ta, tb) != (a, b):
+                log.append(f"range {region} {a}-{b}: trimmed to {ta}-{tb} (frames outside hold other text, e.g. a caption)")
+                a, b = ta, tb
         method = r["method"]
         if force == "solid" and method != "solid":
             method = "solid"; flags.append("forced_method"); r["stroke"] = 0
