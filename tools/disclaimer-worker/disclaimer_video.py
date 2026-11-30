@@ -185,15 +185,19 @@ def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, 
                 band_luma=band_luma)
 
 
-def render_text(text, W, H, r, font_path):
+def render_text(text, W, H, r, font_path, log=None, flags=None):
     y0, y1, x0, x1 = r["y0"], r["y1"], r["x0"], r["x1"]
     pad = max(4, int(H * 0.004))
-    margin = int(W * 0.015)
-    tx0, tx1 = max(margin, x0), min(W - margin, x1)
-    max_w, max_h = tx1 - tx0, (y1 - y0 + 1) - 2 * pad
-    fit = img.wrap_fit(text, font_path, max_w, max_h)
-    if fit is None:
+    got = img.fit_or_grow(text, font_path, W, H, y0, y1, x0, x1, r.get("region", "bottom"), log, flags)
+    if got is None:
         return None
+    fit, y0, y1, tx0, tx1 = got
+    # the hide step (fill / frosted box) follows the grown band and widened text
+    r["y0"], r["y1"] = y0, y1
+    if (tx0, tx1) != (max(int(W * 0.015), x0), min(W - int(W * 0.015), x1)): r["x0"], r["x1"] = tx0, tx1
+    if r.get("method") == "solid" and r.get("card"):
+        r["sx0"], r["sx1"] = min(r["sx0"], tx0 - 10), max(r["sx1"], tx1 + 10)
+    max_h = (y1 - y0 + 1) - 2 * pad
     size, font, lines, lh = fit
     ov = Image.new("RGBA", (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(ov)
     y = y0 + pad + (max_h - lh * len(lines)) // 2; cx = (tx0 + tx1) / 2
@@ -275,7 +279,7 @@ def run_video(path, text, out_path, opts=None):
     def emit(r, region, a, b, method, ri, inserted=False):
         """Append the filter stages that hide the old text (or frost a fresh panel) and draw
         the new text on frames a..b. Returns False if the text does not fit."""
-        rt = render_text(text, W, H, r, font_path)
+        rt = render_text(text, W, H, r, font_path, log, flags)
         if rt is None:
             rejected.append(dict(region=region, a=a, b=b, reason="could not fit the text into the band")); return False
         ov, size, nlines = rt

@@ -33,6 +33,7 @@ const FLAG_LABELS = {
   forced_method: 'method forced',
   range_unlocated: 'a text range could not be located',
   band_scaled: 'band size changed',
+  band_grown: 'new text is longer than the old one — the band was grown to keep it legible',
   median_failed: 'median erase failed, frost used',
 };
 const STATUS_LABEL = { queued: 'Queued', running: 'Rendering…', review: 'Needs review', approved: 'Approved', rejected: 'Rejected', error: 'Error' };

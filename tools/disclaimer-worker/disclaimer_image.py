@@ -140,6 +140,42 @@ def analyze(rgb, y0, y1):
     return method, bg, text_color, (x0, x1), None
 
 
+def min_font_px(H):
+    """Smallest disclaimer size we accept: about the size of the burned-in originals."""
+    return max(10, int(round(H * 0.0095)))
+
+
+def fit_or_grow(text, font_path, W, H, y0, y1, x0, x1, region="bottom", log=None, flags=None):
+    """Fit the text in the old band; if it only fits below the minimum size (the new text is
+    longer than the old one), widen to the frame margins and grow the band away from the frame
+    edge until it fits. Returns (fit, y0, y1, tx0, tx1) or None."""
+    pad = max(4, int(H * 0.004)); margin = int(W * 0.015)
+    tx0, tx1 = max(margin, x0), min(W - margin, x1)
+    mn = min_font_px(H)
+    fit = wrap_fit(text, font_path, tx1 - tx0, (y1 - y0 + 1) - 2 * pad)
+    if fit and fit[0] >= mn:
+        return fit, y0, y1, tx0, tx1
+    # widen first (old text may have been narrow), then grow the band step by step
+    tx0, tx1 = margin, W - margin
+    oy0, oy1 = y0, y1
+    limit = int(H * 0.22)
+    while True:
+        fit = wrap_fit(text, font_path, tx1 - tx0, (y1 - y0 + 1) - 2 * pad)
+        if fit and fit[0] >= mn:
+            break
+        if (y1 - y0 + 1) >= limit:
+            fit = wrap_fit(text, font_path, tx1 - tx0, (y1 - y0 + 1) - 2 * pad)   # best we can do
+            break
+        if region == "bottom": y0 = max(0, y0 - 6)
+        else: y1 = min(H - 1, y1 + 6)
+    if fit is None:
+        return None
+    if (y0, y1) != (oy0, oy1):
+        if flags is not None: flags.append("band_grown")
+        if log is not None: log.append(f"new text is longer than the old one: band grown from y{oy0}-{oy1} to y{y0}-{y1} to keep {fit[0]}px text")
+    return fit, y0, y1, tx0, tx1
+
+
 def wrap_fit(text, font_path, max_w, max_h, lo=10, hi=80):
     best = None
     for size in range(lo, hi):
@@ -268,12 +304,23 @@ def run_image(path, text, out_path, opts=None):
             panel_luma = np.array(frost.convert("L"))[y0:y1 + 1].mean()
             text_color, stroke = ((28, 28, 30), 0) if panel_luma > 140 else ((255, 255, 255), max(1, int(H * 0.0012)))
 
-    margin = int(W * 0.015)
-    tx0, tx1 = max(margin, x0), min(W - margin, x1)
-    max_w, max_h = tx1 - tx0, (y1 - y0 + 1) - 2 * pad
-    fit = wrap_fit(text, font_path, max_w, max_h)
-    if fit is None:
+    got = fit_or_grow(text, font_path, W, H, y0, y1, x0, x1, "bottom", log, flags)
+    if got is None:
         raise ValueError("could not fit the disclaimer text into the old text's footprint")
+    fit, ny0, ny1, tx0, tx1 = got
+    if ny0 != y0:
+        # the band grew upward: extend the hide treatment over the new rows the same way
+        grow = Image.fromarray(np.array(out))
+        if method in ("solid", "rowfill"):
+            ImageDraw.Draw(grow).rectangle((0, ny0, W - 1, y0), fill=bg if method == "solid" else tuple(int(v) for v in row_fill[0]))
+        else:
+            blurred = grow.filter(ImageFilter.GaussianBlur(max(6, int(H * 0.012))))
+            tint = (255, 255, 255) if frost_white >= 0 else (0, 0, 0)
+            fr_ = Image.blend(blurred, Image.new("RGB", (W, H), tint), abs(frost_white))
+            m = Image.new("L", (W, H), 0); ImageDraw.Draw(m).rectangle((0, ny0, W - 1, y0), fill=255)
+            grow = Image.composite(fr_, grow, m)
+        out = grow; y0 = ny0
+    max_h = (y1 - y0 + 1) - 2 * pad
     size, font, lines, lh = fit
     d = ImageDraw.Draw(out)
     y = y0 + pad + (max_h - lh * len(lines)) // 2

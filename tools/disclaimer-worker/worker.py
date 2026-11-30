@@ -34,6 +34,14 @@ LIBRARY_PORT = int(os.environ.get("SC_LIBRARY_PORT") or 43127)     # creative li
 ORIGINS = ["https://scalecases-client.onrender.com", "http://localhost:5173", "http://127.0.0.1:5173"]
 IS_WIN = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
+if IS_WIN:
+    # The helper runs hidden; without this every ffmpeg/ffprobe call flashes a console window
+    # (dozens per video), which makes the PC unusable while a batch renders.
+    _popen_init = subprocess.Popen.__init__
+    def _quiet_popen_init(self, *a, **k):
+        k["creationflags"] = k.get("creationflags", 0) | subprocess.CREATE_NO_WINDOW
+        _popen_init(self, *a, **k)
+    subprocess.Popen.__init__ = _quiet_popen_init
 MACHINE = os.environ.get("SC_DISCLAIMER_MACHINE") or platform.node() or ("pc" if IS_WIN else "mac")
 SYNC_DIR = "sync"           # inside the shared data folder: sync/<store>/<machine id>.json, one writer per file
 _default_local = (os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "ScaleCasesDisclaimers") if IS_WIN
