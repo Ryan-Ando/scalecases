@@ -1,0 +1,300 @@
+import { Component, Fragment, useEffect, useMemo, useState } from 'react';
+import MvaSparkline from './mvaSparkline.jsx';
+
+const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
+const ACTIONS = ['Kill', 'Watch', 'Scale', 'Keep'];
+
+function money(value) {
+  if (value == null || Number.isNaN(Number(value))) return '—';
+  return `$${Math.round(Number(value)).toLocaleString('en-US')}`;
+}
+function num(value) {
+  if (value == null || Number.isNaN(Number(value))) return '—';
+  return Math.round(Number(value)).toLocaleString('en-US');
+}
+function pct(value) {
+  if (value == null || Number.isNaN(Number(value))) return '—';
+  return `${Math.round(Number(value) * 1000) / 10}%`;
+}
+
+class Boundary extends Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  render() {
+    if (this.state.error) {
+      return <div style={{ padding: 24, color: '#fb9292' }}>Mva Ads Bot failed to draw this view. The other tabs are unaffected.</div>;
+    }
+    return this.props.children;
+  }
+}
+
+function Chip({ action }) {
+  const color = action === 'Kill' ? '#fb9292' : action === 'Watch' ? '#f59e0b' : action === 'Scale' ? '#82d9a2' : '#a3afc0';
+  return <strong style={{ color }}>{action}</strong>;
+}
+
+export function MvaAdsBotView() {
+  const [doc, setDoc] = useState(null);
+  const [audit, setAudit] = useState(null);
+  const [error, setError] = useState('');
+  const [stateFilter, setStateFilter] = useState('all');
+  const [campaignFilter, setCampaignFilter] = useState('all');
+  const [actions, setActions] = useState(() => new Set(ACTIONS));
+  const [open, setOpen] = useState(() => new Set());
+  const [sort, setSort] = useState({ key: 'action', dir: 1 });
+
+  async function load() {
+    try {
+      const [dash, log] = await Promise.all([
+        fetch(`${BASE}/api/mva/dashboard`).then(response => response.json()),
+        fetch(`${BASE}/api/mva/audit`).then(response => response.json()),
+      ]);
+      setDoc(dash);
+      setAudit(log);
+      setError('');
+    } catch (err) {
+      setError(err.message || 'The dashboard could not be loaded.');
+    }
+  }
+
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 180000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const adsets = doc?.adsets || [];
+  const states = useMemo(() => [...new Set(adsets.map(row => row.state).filter(Boolean))].sort(), [adsets]);
+  const campaigns = useMemo(() => {
+    const rows = stateFilter === 'all' ? adsets : adsets.filter(row => row.state === stateFilter);
+    return [...new Map(rows.map(row => [row.campaignId, row.campaignName || row.campaignId])).entries()];
+  }, [adsets, stateFilter]);
+
+  const visible = useMemo(() => {
+    const rows = adsets.filter(row => (stateFilter === 'all' || row.state === stateFilter)
+      && (campaignFilter === 'all' || row.campaignId === campaignFilter)
+      && actions.has(row.action));
+    const value = (row) => {
+      if (sort.key === 'action') return RANK[row.action] ?? 9;
+      if (sort.key === 'name') return row.name || '';
+      if (sort.key === 'state') return row.state || '';
+      const fields = {
+        cpl5: ['d5', 'cpl'], cpl3: ['d3', 'cpl'], cpl30: ['d30', 'cpl'],
+        leads5: ['d5', 'hyrosLeads'], leads3: ['d3', 'hyrosLeads'], leads30: ['d30', 'hyrosLeads'],
+        spend5: ['d5', 'spend'], spend3: ['d3', 'spend'], spend30: ['d30', 'spend'],
+        meta: ['d3', 'metaLeads'],
+      };
+      if (fields[sort.key]) {
+        const [windowKey, metric] = fields[sort.key];
+        const amount = row.windows?.[windowKey]?.[metric];
+        return amount == null ? Infinity : amount;
+      }
+      return row[sort.key] ?? -1;
+    };
+    return rows.slice().sort((a, b) => {
+      const av = value(a);
+      const bv = value(b);
+      const cmp = typeof av === 'string' ? av.localeCompare(bv) : av - bv;
+      return cmp * sort.dir || String(a.name).localeCompare(String(b.name));
+    });
+  }, [adsets, stateFilter, campaignFilter, actions, sort]);
+
+  function toggleAction(action) {
+    setActions(current => {
+      const next = new Set(current);
+      if (next.has(action)) next.delete(action);
+      else next.add(action);
+      return next;
+    });
+  }
+
+  const disagreements = (doc?.contradictions || []).filter(item => item.kind !== 'info');
+  const notes = (doc?.contradictions || []).filter(item => item.kind === 'info');
+
+  return (
+    <div style={{ padding: 20, minWidth: 0 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'baseline', marginBottom: 12 }}>
+        <div>
+          <h1 style={{ fontSize: 20, marginBottom: 4 }}>Mva Ads Bot</h1>
+          <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+            Read only. The action uses the 3-day window. 5-day and 30-day numbers are context. Hyros leads are the cost-per-lead count.
+            {doc?.generatedAt ? ` Updated ${new Date(doc.generatedAt).toLocaleString()}.` : ''}
+          </div>
+        </div>
+      </div>
+      {error && <div style={{ color: '#fb9292', marginBottom: 12 }}>{error}</div>}
+      {doc && doc.ready === false && <div style={{ color: 'var(--text-muted)', marginBottom: 12 }}>No snapshot yet. The scheduler publishes the first one between 7:00 and 23:00 Pacific.</div>}
+      {doc?.rulesConfirmed && (!doc.rulesConfirmed.watch || !doc.rulesConfirmed.scale || !doc.rulesConfirmed.baseline) && (
+        <div style={{ border: '1px solid #f59e0b', color: '#f59e0b', borderRadius: 8, padding: '8px 12px', marginBottom: 12, fontSize: 13 }}>
+          Watch, Scale, and the early-life baseline bands are still unconfirmed. They are review labels, not budget changes.
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+        <select value={stateFilter} onChange={event => { setStateFilter(event.target.value); setCampaignFilter('all'); }} style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid var(--border)' }}>
+          <option value="all">All states</option>
+          {states.map(state => <option key={state} value={state}>{state}</option>)}
+        </select>
+        <select value={campaignFilter} onChange={event => setCampaignFilter(event.target.value)} style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid var(--border)', maxWidth: 280 }}>
+          <option value="all">All campaigns</option>
+          {campaigns.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        {ACTIONS.map(action => (
+          <button key={action} type="button" onClick={() => toggleAction(action)} style={{
+            border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', cursor: 'pointer',
+            background: actions.has(action) ? 'var(--surface)' : 'transparent', color: 'var(--text)',
+          }}>{action}</button>
+        ))}
+      </div>
+
+      <section style={{ marginBottom: 16 }}>
+        <h2 style={{ fontSize: 15, marginBottom: 6 }}>SOP contradictions</h2>
+        <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>
+          Review flags only. {doc?.sop?.url ? <a href={doc.sop.url} style={{ color: '#82d9a2' }}>SOP source</a> : 'SOP source'} does not change the action.
+        </p>
+        {disagreements.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No disagreements in this snapshot.</div>}
+        {disagreements.length > 0 && (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <thead><tr>{['Rule', 'Ad set', 'Action', 'What the SOP says', 'Numbers'].map(label => <th key={label} style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)' }}>{label}</th>)}</tr></thead>
+              <tbody>
+                {disagreements.map((item, index) => (
+                  <tr key={`${item.id}-${item.entityId}-${index}`}>
+                    <td style={{ padding: 6 }}>{item.id}</td>
+                    <td style={{ padding: 6 }}>{item.name}</td>
+                    <td style={{ padding: 6 }}><Chip action={item.action} /></td>
+                    <td style={{ padding: 6 }}>{item.sopSays}</td>
+                    <td style={{ padding: 6 }}>{item.text}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {notes.length > 0 && <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 8 }}>{notes.length} informational note{notes.length === 1 ? '' : 's'}, including paused names.</div>}
+      </section>
+
+      {(doc?.baselineFlags || []).length > 0 && (
+        <section style={{ marginBottom: 16, fontSize: 12 }}>
+          <h2 style={{ fontSize: 15, marginBottom: 6 }}>Early-life baseline</h2>
+          {doc.baselineFlags.map((flag, index) => (
+            <div key={`${flag.adId}-${flag.metric}-${flag.scope}-${index}`} style={{ padding: '4px 0' }}>
+              {flag.name} {flag.metric} is {flag.ratio.toFixed(2)}× the {flag.scope} median ({num(flag.value)} vs {num(flag.baseline)}, {flag.samples} prior ads).
+            </div>
+          ))}
+        </section>
+      )}
+
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <thead>
+            <tr>
+              {[
+                ['name', 'Ad set'], ['action', 'Action'],
+                ['cpl5', 'CPL 5D'], ['cpl3', 'CPL 3D'], ['cpl30', 'CPL 30D'],
+                ['leads5', 'Hyros leads 5D'], ['leads3', 'Hyros leads 3D'], ['meta', 'Meta leads 3D'], ['leads30', 'Hyros leads 30D'],
+                ['spend5', 'Spend 5D'], ['spend3', 'Spend 3D'], ['spend30', 'Spend 30D'],
+                ['cpm', 'CPM'], ['cpulc', 'Cost / unique click'], ['hyrosRevenue', 'Hyros revenue'],
+                ['velocity', 'Velocity'], ['ctrDecay', 'CTR decay'], ['hookRate', 'Hook rate'], ['state', 'State'],
+              ].map(([key, label]) => (
+                <th key={key} style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', cursor: 'pointer' }}
+                  onClick={() => setSort(current => ({ key, dir: current.key === key ? -current.dir : 1 }))}>{label}</th>
+              ))}
+              <th style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)' }}>First 12h</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visible.map(row => (
+              <Fragment key={row.id}>
+                <tr onClick={() => setOpen(current => {
+                  const next = new Set(current);
+                  if (next.has(row.id)) next.delete(row.id); else next.add(row.id);
+                  return next;
+                })} style={{ cursor: 'pointer' }}>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>
+                    <div>{row.name}</div>
+                    <div style={{ color: 'var(--text-muted)' }}>{row.campaignName}{row.alreadyOff ? ' · already off' : ''}{row.leadMismatch ? ' · lead mismatch' : ''}</div>
+                  </td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} title={row.reason}><Chip action={row.action} /></td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.cpl)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)', fontWeight: 700 }}>{money(row.windows?.d3?.cpl)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.cpl)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d5?.hyrosLeads)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.hyrosLeads)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.metaLeads)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d30?.hyrosLeads)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.spend)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d3?.spend)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.spend)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.cpm)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.cpulc)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.hyrosRevenue)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.velocity == null ? '—' : `${money(row.velocity)}/h`}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.ctrDecay == null ? '—' : row.ctrDecay.toFixed(2)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{pct(row.hookRate)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.state || '—'}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}><MvaSparkline points={row.sparkline} /></td>
+                </tr>
+                {open.has(row.id) && (row.ads || []).map(ad => (
+                  <tr key={ad.id} style={{ background: 'rgba(255,255,255,0.02)' }}>
+                    <td style={{ padding: '6px 6px 6px 18px', borderBottom: '1px solid var(--border)' }}>
+                      {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}
+                      {ad.leadMismatch ? <div style={{ color: '#f59e0b' }}>Meta leads {num(ad.windows?.d3?.metaLeads)} vs Hyros leads {num(ad.windows?.d3?.hyrosLeads)} · revenue {money(ad.hyrosRevenue)}</div> : null}
+                    </td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} />
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.cpl)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpl)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.cpl)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d5?.hyrosLeads)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.hyrosLeads)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.metaLeads)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d30?.hyrosLeads)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.spend)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.spend)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.spend)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpm)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpulc)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.hyrosRevenue)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>—</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{ad.ctrDecay == null ? '—' : ad.ctrDecay.toFixed(2)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{pct(ad.hookRate)}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{ad.state || row.state || '—'}</td>
+                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}><MvaSparkline points={ad.sparkline} /></td>
+                  </tr>
+                ))}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <section style={{ marginTop: 16, padding: 12, border: '1px solid var(--border)', borderRadius: 8 }}>
+        <h2 style={{ fontSize: 15, marginBottom: 8 }}>Overall CPL, all states</h2>
+        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', fontSize: 13 }}>
+          {[['5D', 'd5'], ['3D', 'd3'], ['30D', 'd30']].map(([label, key]) => (
+            <div key={key}>
+              <div style={{ color: 'var(--text-muted)' }}>{label}</div>
+              <div style={{ fontSize: 18 }}>{money(doc?.overall?.[key]?.cpl)}</div>
+              <div>{money(doc?.overall?.[key]?.spend)} · {num(doc?.overall?.[key]?.hyrosLeads)} Hyros leads</div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section style={{ marginTop: 16 }}>
+        <h2 style={{ fontSize: 15, marginBottom: 6 }}>Self-audit</h2>
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13, marginBottom: 8 }}>
+          {ACTIONS.map(action => {
+            const bucket = audit?.accuracy?.[action]?.d7;
+            return <div key={action}><Chip action={action} /> day 7 {bucket?.resolved ? `${Math.round(bucket.rate * 100)}% of ${bucket.resolved}` : 'no resolved calls'}</div>;
+          })}
+        </div>
+        <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>A new call is stored when the action changes. Day 1, day 3, and day 7 outcomes fill in after the fact.</div>
+      </section>
+    </div>
+  );
+}
+
+export default function MvaAdsBot() {
+  return <Boundary><MvaAdsBotView /></Boundary>;
+}

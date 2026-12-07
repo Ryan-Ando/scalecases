@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "timezone": "America/Los_Angeles",
+  "decisionWindow": "d3",
+  "contextWindows": ["d5", "d30"],
+  "sopWindow": "d14",
+  "goals": { "CA": 300, "FL": 150, "TX": 400, "WA": 350 },
+  "rules": {
+    "zeroLeads": { "CA": 250, "TX": 250, "WA": 250, "FL": 150 },
+    "oneLead": { "spendMultiple": 1.75, "spendCap": 600 },
+    "twoLeads": { "cplBuffer": 50 },
+    "threePlus": { "killIfCplAboveGoal": true },
+    "global": {
+      "zeroLeadsSpend": 300,
+      "zeroClicksSpend": 50,
+      "cpmKill": 150,
+      "scaleMinSpend": 200
+    },
+    "cbo": { "maxBudgetChange": 0.2, "budgetWindowDays": 2, "minActiveAdsets": 5 }
+  },
+  "watch": {
+    "confirmed": false,
+    "spendFractionOfKill": 0.7,
+    "cplFractionOfKill": 0.85,
+    "cpmFractionOfKill": 0.85,
+    "cpmMinSpend": 50
+  },
+  "scale": {
+    "confirmed": false,
+    "minSpend": 200,
+    "maxCplRatioOfGoal": 0.8,
+    "minLeads": 1
+  },
+  "baseline": {
+    "confirmed": false,
+    "high": 1.5,
+    "low": 0.67,
+    "minHours": 6,
+    "maxHours": 12,
+    "showForHours": 36,
+    "minSamples": 3
+  },
+  "mismatch": { "leadRatio": 1.5, "minSpend": 50 },
+  "audit": { "confirmed": false },
+  "sop": {
+    "source": "ClickUp Daily Ad Management, Ryan Ando, 2026-10-31",
+    "url": "https://doc.clickup.com/9014267895/d/h/8cmnkzq-25514/a4e4ca6e1ffdd68",
+    "drivesAction": false,
+    "rules": [
+      { "id": "SOP-1", "text": "No stats-based decision (Kill or Scale) until the ad set has spent at least $200." },
+      { "id": "SOP-2", "text": "Judge the past 14 days, then confirm with the past 3 days. A pause should be weak on both." },
+      { "id": "SOP-3", "text": "Do not pause the top-spend ad set in a CBO unless performance clearly deteriorated. Prefer pausing a lower-spend ad set first." },
+      { "id": "SOP-4", "text": "Keep winners until a replacement winner exists." },
+      { "id": "SOP-5", "text": "If CPL rises, compare CPM to that ad set's own history. A CPM-driven rise with CTR and CVR unchanged means monitor, not kill." },
+      { "id": "SOP-6", "text": "Keep at least 5 active ad sets in each CBO." },
+      { "id": "SOP-7", "text": "Change a CBO budget by at most 20% every 2 days. A Scale suggestion caps at +20% and waits out that window." },
+      { "id": "SOP-8", "text": "After a large budget jump or reset, give the ad set time. Do not kill within 48 hours of a budget change." },
+      { "id": "SOP-9", "text": "Use Hyros and Facebook leads. Never use website leads." },
+      { "id": "SOP-10", "text": "Paused ads get renamed Relaunch. Informational only. This bot never renames anything." }
+    ]
+  }
+}
