@@ -32,6 +32,32 @@ test('the timer runs once per slot and retries a failure without a second succes
   assert.equal(saved.at(-1), '2027-01-07T09');
 });
 
+test('a refresh that returns ok:false does not mark the slot successful', async () => {
+  let now = new Date('2027-01-07T15:00:00Z');
+  let calls = 0;
+  const schedule = createMvaSchedule({
+    now: () => now,
+    log: silent,
+    save() {},
+    run: async () => {
+      calls += 1;
+      return { ok: false, error: 'Meta pages incomplete for act_758516163121709: permission' };
+    },
+  });
+  await schedule.tick();
+  assert.equal(calls, 1);
+  assert.equal(schedule.status().lastSlot, null);
+  assert.equal(schedule.status().lastSuccessAt, null);
+  assert.match(schedule.status().lastError, /758516163121709/);
+  assert.ok(schedule.status().nextRetryAt >= now.getTime() + 15 * 60 * 1000);
+  await schedule.tick();
+  assert.equal(calls, 1);
+  now = new Date(now.getTime() + 16 * 60 * 1000);
+  await schedule.tick();
+  assert.equal(calls, 2);
+  assert.equal(schedule.status().lastSlot, null);
+});
+
 test('three failures skip the slot and a quiet gate can postpone', async () => {
   let now = new Date('2026-07-07T14:00:00Z');
   let calls = 0;
