@@ -125,6 +125,11 @@ export function MvaAdsBotView() {
       </div>
       {error && <div style={{ color: '#fb9292', marginBottom: 12 }}>{error}</div>}
       {doc && doc.ready === false && <div style={{ color: 'var(--text-muted)', marginBottom: 12 }}>No snapshot yet. The scheduler publishes the first one between 7:00 and 23:00 Pacific.</div>}
+      {(doc?.unavailableAccounts || []).length > 0 && (
+        <div style={{ border: '1px solid #f59e0b', color: '#f59e0b', borderRadius: 8, padding: '8px 12px', marginBottom: 12, fontSize: 13 }}>
+          {doc.unavailableAccounts.map(line => <div key={line}>{line}</div>)}
+        </div>
+      )}
       {doc?.rulesConfirmed && (!doc.rulesConfirmed.watch || !doc.rulesConfirmed.scale || !doc.rulesConfirmed.baseline) && (
         <div style={{ border: '1px solid #f59e0b', color: '#f59e0b', borderRadius: 8, padding: '8px 12px', marginBottom: 12, fontSize: 13 }}>
           Watch, Scale, and the early-life baseline bands are still unconfirmed. They are review labels, not budget changes.

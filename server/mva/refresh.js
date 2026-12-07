@@ -6,7 +6,7 @@ import { stampEarly, summarizeSeries } from './earlyLife.js';
 import { createHyrosClient, hyrosAccounts, leadFromApi, listClicks, listLeads, listRevenue } from './hyrosRead.js';
 import { creditsForWindow } from './leads.js';
 import { assembleDashboard } from './metrics.js';
-import { adAccounts, createMetaClient, pullMeta, readToken } from './metaRead.js';
+import { adAccounts, createMetaClient, publicError, pullMeta, readToken } from './metaRead.js';
 import { mvaRoot, pruneOlderThan, readJson, writeJson } from './store.js';
 import { addDays, allWindows, isoDatePT } from './time.js';
 
@@ -31,13 +31,25 @@ async function driveIndex(root) {
   return cached && Array.isArray(cached.files) ? cached : { files: [], folderId: process.env.MVA_DRIVE_ID || '0AAAOHNsHou4LUk9PVA' };
 }
 
-export async function runRefresh({ now = new Date(), metaClient, hyrosClient, accounts, hyAccounts } = {}) {
+export function metaPublishDecision(meta) {
+  if (meta?.partial) {
+    return { publish: false, error: `Meta pages incomplete for ${meta.partial.account}: ${meta.partial.error}` };
+  }
+  const notes = (meta?.unavailable || []).map(item => `account unavailable: ${item.account}: ${item.reason}`);
+  if (!meta?.succeeded) {
+    return { publish: false, error: notes.join('; ') || 'no Meta accounts succeeded' };
+  }
+  return { publish: true, notes };
+}
+
+export async function runRefresh({ now = new Date(), metaClient, hyrosClient, accounts, hyAccounts, dir } = {}) {
   if (running) return { ok: false, reason: 'already running' };
   running = true;
-  const root = mvaRoot();
+  const root = dir || mvaRoot();
   const statusPath = path.join(root, 'status.json');
+  console.log('[mva] refresh started');
   try {
-    const config = loadConfig();
+    const config = loadConfig({ dir: root });
     const windows = allWindows(now);
     const meta = await pullMeta({
       client: metaClient || createMetaClient({ token: readToken() }),
@@ -45,9 +57,8 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       windows,
       token: readToken(),
     });
-    if (meta.failedAccounts.length) {
-      throw new Error(`Meta account incomplete: ${meta.failedAccounts.map(item => item.account).join(', ')}`);
-    }
+    const decision = metaPublishDecision(meta);
+    if (!decision.publish) throw new Error(decision.error);
     const hy = hyrosClient || createHyrosClient();
     const fromDate = addDays(isoDatePT(now), -44);
     const toDate = isoDatePT(now);
@@ -121,15 +132,19 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       revenueByAd, early: series, earlyHistory: history, budgetHistory: recentBudgets,
       creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
     });
+    dashboard.unavailableAccounts = decision.notes;
     const audit = applyAudit(readJson(path.join(root, 'audit.json'), { calls: [] }), dashboard.adsets, now);
     writeJson(path.join(root, 'dashboard.json'), dashboard);
     writeJson(path.join(root, 'audit.json'), audit);
     pruneOlderThan(path.join(root, 'snapshots'), 8 * 24 * 3600 * 1000, now.getTime());
-    const status = { ok: true, at: now.toISOString(), calls: { meta: meta.calls, hyros: hy.calls() }, adsets: dashboard.adsets.length, error: null };
+    const status = { ok: true, at: now.toISOString(), calls: { meta: meta.calls, hyros: hy.calls() }, adsets: dashboard.adsets.length, unavailable: decision.notes, error: null };
     writeJson(statusPath, status);
+    console.log(`[mva] refresh finished: ${dashboard.adsets.length} ad sets${decision.notes.length ? `; ${decision.notes.join('; ')}` : ''}`);
     return status;
   } catch (error) {
-    const status = { ok: false, at: now.toISOString(), error: error.message };
+    const message = publicError(error.message);
+    console.error(`[mva] refresh failed: ${message}`);
+    const status = { ok: false, at: now.toISOString(), error: message };
     try { writeJson(statusPath, status); } catch { /* status is best-effort */ }
     return status;
   } finally {

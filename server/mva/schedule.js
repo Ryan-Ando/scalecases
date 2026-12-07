@@ -36,7 +36,10 @@ export function createMvaSchedule({
         }
         return;
       }
-      await run(current);
+      const result = await run(current);
+      if (result && result.ok === false) {
+        throw new Error(result.error || result.reason || 'refresh failed');
+      }
       state.lastSlot = key;
       state.lastSuccessAt = now().toISOString();
       state.lastError = null;

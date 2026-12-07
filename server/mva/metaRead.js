@@ -41,6 +41,13 @@ export function insightMetrics(row) {
   };
 }
 
+export function publicError(message) {
+  return String(message || 'unknown error')
+    .replace(/access_token=[^&\s]+/gi, 'access_token=redacted')
+    .replace(/[\w.+-]+@[\w.-]+/g, '[redacted]')
+    .slice(0, 300);
+}
+
 export function createMetaClient({ fetch: doFetch = globalThis.fetch, token = readToken(), callCap = 40, sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   const queue = [];
   let running = false;
@@ -85,8 +92,18 @@ export function createMetaClient({ fetch: doFetch = globalThis.fetch, token = re
   async function paged(url) {
     const rows = [];
     let page = url;
+    let pages = 0;
     while (page) {
-      const body = await get(page);
+      let body;
+      try {
+        body = await get(page);
+      } catch (error) {
+        // A later page is an incomplete snapshot. The first page failing is the
+        // account itself rejecting the read (permission, unknown account, cooldown).
+        error.partial = pages > 0 || /call cap/i.test(error.message || '');
+        throw error;
+      }
+      pages += 1;
       rows.push(...(body.data || []));
       page = body.paging?.next || null;
     }
@@ -113,30 +130,36 @@ function insightsUrl(account, token, level, window) {
 }
 
 export async function pullMeta({ client, accounts, windows, token = readToken() }) {
-  const failedAccounts = [];
+  const unavailable = [];
   const campaigns = [];
   const adsets = [];
   const ads = [];
   const adMetrics = new Map();
   const adsetMetrics = new Map();
+  let succeeded = 0;
 
+  // Lists are sequential on purpose. Promise.all plus one shared queue rejected
+  // the account on the first Graph error (~one round trip) and dropped the message.
   for (const account of accounts) {
+    const localCampaigns = [];
+    const localAdsets = [];
+    const localAds = [];
+    const localAdMetrics = new Map();
+    const localAdsetMetrics = new Map();
     try {
-      const [campaignRows, adsetRows, adRows] = await Promise.all([
-        client.paged(`${FB_API}/${account}/campaigns?${new URLSearchParams({ fields: 'id,name,effective_status,daily_budget,lifetime_budget,updated_time', access_token: token, limit: '500' })}`),
-        client.paged(`${FB_API}/${account}/adsets?${new URLSearchParams({ fields: 'id,name,effective_status,campaign_id,daily_budget,updated_time', access_token: token, limit: '500' })}`),
-        client.paged(`${FB_API}/${account}/ads?${new URLSearchParams({ fields: 'id,name,effective_status,adset_id,campaign_id,created_time,creative{thumbnail_url}', access_token: token, limit: '500' })}`),
-      ]);
-      campaigns.push(...campaignRows.map(row => ({
+      const campaignRows = await client.paged(`${FB_API}/${account}/campaigns?${new URLSearchParams({ fields: 'id,name,effective_status,daily_budget,lifetime_budget,updated_time', access_token: token, limit: '500' })}`);
+      const adsetRows = await client.paged(`${FB_API}/${account}/adsets?${new URLSearchParams({ fields: 'id,name,effective_status,campaign_id,daily_budget,updated_time', access_token: token, limit: '500' })}`);
+      const adRows = await client.paged(`${FB_API}/${account}/ads?${new URLSearchParams({ fields: 'id,name,effective_status,adset_id,campaign_id,created_time,creative{thumbnail_url}', access_token: token, limit: '500' })}`);
+      localCampaigns.push(...campaignRows.map(row => ({
         id: row.id, name: row.name, status: row.effective_status,
         dailyBudget: row.daily_budget == null ? null : Number(row.daily_budget) / 100,
         lifetimeBudget: row.lifetime_budget == null ? null : Number(row.lifetime_budget) / 100,
         updatedTime: row.updated_time || null,
       })));
-      adsets.push(...adsetRows.map(row => ({
+      localAdsets.push(...adsetRows.map(row => ({
         id: row.id, name: row.name, status: row.effective_status, campaignId: row.campaign_id, metrics: {},
       })));
-      ads.push(...adRows.map(row => ({
+      localAds.push(...adRows.map(row => ({
         id: row.id, name: row.name, status: row.effective_status, adsetId: row.adset_id,
         campaignId: row.campaign_id, createdTime: row.created_time || null,
         thumbnailUrl: row.creative?.thumbnail_url || null, metrics: {},
@@ -145,20 +168,34 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
         const adRowsInsights = await client.paged(insightsUrl(account, token, 'ad', window));
         const adsetRowsInsights = await client.paged(insightsUrl(account, token, 'adset', window));
         for (const insight of adRowsInsights) {
-          if (!adMetrics.has(insight.ad_id)) adMetrics.set(insight.ad_id, {});
-          adMetrics.get(insight.ad_id)[key] = insightMetrics(insight);
+          if (!localAdMetrics.has(insight.ad_id)) localAdMetrics.set(insight.ad_id, {});
+          localAdMetrics.get(insight.ad_id)[key] = insightMetrics(insight);
         }
         for (const insight of adsetRowsInsights) {
-          if (!adsetMetrics.has(insight.adset_id)) adsetMetrics.set(insight.adset_id, {});
-          adsetMetrics.get(insight.adset_id)[key] = insightMetrics(insight);
+          if (!localAdsetMetrics.has(insight.adset_id)) localAdsetMetrics.set(insight.adset_id, {});
+          localAdsetMetrics.get(insight.adset_id)[key] = insightMetrics(insight);
         }
       }
+      campaigns.push(...localCampaigns);
+      adsets.push(...localAdsets);
+      ads.push(...localAds);
+      for (const [id, metrics] of localAdMetrics) adMetrics.set(id, metrics);
+      for (const [id, metrics] of localAdsetMetrics) adsetMetrics.set(id, metrics);
+      succeeded += 1;
     } catch (error) {
-      failedAccounts.push({ account, error: error.message });
+      const reason = publicError(error.message);
+      if (error.partial) {
+        console.error(`[mva] partial Meta pages for ${account}: ${reason}`);
+        for (const ad of ads) ad.metrics = adMetrics.get(ad.id) || {};
+        for (const adset of adsets) adset.metrics = adsetMetrics.get(adset.id) || {};
+        return { campaigns, adsets, ads, unavailable, partial: { account, error: reason }, succeeded, calls: client.calls() };
+      }
+      console.error(`[mva] account unavailable: ${account}: ${reason}`);
+      unavailable.push({ account, reason });
     }
   }
 
   for (const ad of ads) ad.metrics = adMetrics.get(ad.id) || {};
   for (const adset of adsets) adset.metrics = adsetMetrics.get(adset.id) || {};
-  return { campaigns, adsets, ads, failedAccounts, calls: client.calls() };
+  return { campaigns, adsets, ads, unavailable, partial: null, succeeded, calls: client.calls() };
 }
