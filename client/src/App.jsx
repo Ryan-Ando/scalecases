@@ -1,4 +1,4 @@
-import { useState, useEffect, memo } from 'react';
+import { useState, useEffect, memo, lazy, Suspense } from 'react';
 import { LAUNCH_EVENT } from './launchBus.js';
 import { useIsMobile } from './useIsMobile.js';
 import { MobileDisclaimers } from './MobileViews.jsx';
@@ -12,6 +12,8 @@ import VideoEdits from './VideoEdits.jsx';
 import NicheTracking from './NicheTracking.jsx';
 import NicheSpend from './NicheSpend.jsx';
 import { isLaw, NICHE_LABEL } from './niche.js';
+
+const MvaAdsBot = lazy(() => import('./MvaAdsBot.jsx'));
 
 // The tabs take no props; memo keeps a tab switch or a sync-badge update from re-rendering every
 // mounted tab (the Ads Tracking grid alone is ~19k cells)
@@ -30,7 +32,7 @@ function Logo() {
 // Only the tabs in active use — Kill Analysis, Angle Matrix, State Variations,
 // CPL Tracker and Lead Reports are hidden (components still exist in the repo)
 // The insurance niche sites (term, fex) are barebones: their own Ads Tracking and Spend Sheet
-const TABS = isLaw ? ['Ads Tracking', 'Spend Sheet', 'Relaunch', 'Disclaimers', 'Video Edits'] : ['Ads Tracking', 'Spend Sheet'];
+const TABS = isLaw ? ['Ads Tracking', 'Spend Sheet', 'Relaunch', 'Disclaimers', 'Video Edits', 'Mva Ads Bot'] : ['Ads Tracking', 'Spend Sheet'];
 
 // The active tab lives in the URL hash (#spend-sheet) so each browser tab keeps its own
 // page across refreshes; localStorage only supplies a default for a fresh window.
@@ -110,12 +112,13 @@ export default function App() {
         </span>
       </header>
       <main className="content" style={{ padding: 0, boxSizing: 'border-box', minWidth: 0, overflow: 'clip' }}>
-        {!ready && <div className="empty" style={{ padding: 60 }}><div className="empty-title">Syncing shared data…</div><div className="empty-desc">Pulling budgets, layouts and ad data from the server.</div></div>}
+        {!ready && tab !== 'Mva Ads Bot' && <div className="empty" style={{ padding: 60 }}><div className="empty-title">Syncing shared data…</div><div className="empty-desc">Pulling budgets, layouts and ad data from the server.</div></div>}
         {ready && mounted.has('Ads Tracking') && <div style={show('Ads Tracking')}>{isLaw ? <AdsTrackingTab /> : <NicheTrackingTab />}</div>}
         {ready && mounted.has('Spend Sheet')  && <div style={show('Spend Sheet')}>{isLaw ? <SpendSheetTab /> : <NicheSpendTab />}</div>}
         {ready && mounted.has('Relaunch')     && <div style={show('Relaunch')}><RelaunchTab /></div>}
         {ready && mounted.has('Disclaimers')  && <div style={show('Disclaimers')}>{mobile ? <MobileDisclaimers /> : <DisclaimersTab />}</div>}
         {ready && mounted.has('Video Edits')  && <div style={show('Video Edits')}>{mobile ? <MobileDisclaimers what="Video Edits" /> : <VideoEditsTab />}</div>}
+        {mounted.has('Mva Ads Bot') && <div style={show('Mva Ads Bot')}><Suspense fallback={<div className="empty" style={{ padding: 60 }}>Loading Mva Ads Bot…</div>}><MvaAdsBot /></Suspense></div>}
       </main>
       <footer style={{ textAlign: 'center', padding: '12px 0', fontSize: 11, color: 'var(--text-muted)', borderTop: '1px solid var(--border)' }}>
         <a href="/privacy-policy.html" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-muted)', textDecoration: 'underline' }}>

@@ -25,10 +25,11 @@ app.use('/api/state', stateRoutes);
 // on import (digest.js claims the Telegram bot's webhook), and none apply to those accounts.
 let startSchedules = () => {};
 if (isLaw) {
-  const [sheets, ghl, chat, reports, launcher, variations, hyros, snapshots, digest, admanage, drive] = await Promise.all([
+  const [sheets, ghl, chat, reports, launcher, variations, hyros, snapshots, digest, admanage, drive, mva] = await Promise.all([
     import('./routes/sheets.js'), import('./routes/ghl.js'), import('./routes/chat.js'), import('./routes/reports.js'),
     import('./routes/launcher.js'), import('./routes/variations.js'), import('./routes/hyros.js'),
     import('./routes/snapshots.js'), import('./routes/digest.js'), import('./routes/admanage.js'), import('./routes/drive.js'),
+    import('./routes/mva.js'),
   ]);
   app.use('/api/sheets', sheets.default);
   app.use('/api/ghl', ghl.default);
@@ -41,7 +42,13 @@ if (isLaw) {
   app.use('/api/digest', digest.default);
   app.use('/api/admanage', admanage.default);
   app.use('/api/drive', drive.default);
-  startSchedules = () => { sheets.startSpendSchedule(); digest.startCampaignCplSchedule(); };
+  app.use('/api/mva', mva.default);
+  startSchedules = () => {
+    sheets.startSpendSchedule();
+    digest.startCampaignCplSchedule();
+    try { mva.startMvaSchedule(); }
+    catch (error) { console.error('[mva] scheduler failed to start', error); }
+  };
 }
 
 app.get('/health', (_req, res) => res.json({ status: 'ok', niche: NICHE }));
