@@ -43,6 +43,13 @@
     "minSamples": 3
   },
   "mismatch": { "leadRatio": 1.5, "minSpend": 50 },
+  "hyros": {
+    "cycleCap": 360,
+    "listPages": 20,
+    "accountClicks": 100,
+    "refetchYoungerThanDays": 2,
+    "lookbackDays": 44
+  },
   "audit": { "confirmed": false },
   "sop": {
     "source": "ClickUp Daily Ad Management, Ryan Ando, 2026-10-31",
