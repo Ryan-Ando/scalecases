@@ -3,7 +3,7 @@ import { applyAudit } from './audit.js';
 import { loadConfig } from './config.js';
 import { creativeKey, driveFolderUrl, extractState, matchCreatives } from './creatives.js';
 import { stampEarly, summarizeSeries } from './earlyLife.js';
-import { createHyrosClient, hyrosAccounts, leadFromApi, listClicks, listLeads, listRevenue } from './hyrosRead.js';
+import { advanceHyros, buildIdIndex, createHyrosClient, HYROS_ACCOUNT_CLICKS, HYROS_CYCLE_CAP, HYROS_LIST_PAGES, orderBySpend } from './hyrosRead.js';
 import { creditsForWindow } from './leads.js';
 import { assembleDashboard } from './metrics.js';
 import { adAccounts, createMetaClient, publicError, pullMeta, readToken, selectAccounts } from './metaRead.js';
@@ -73,34 +73,19 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
     });
     const decision = metaPublishDecision(meta);
     if (!decision.publish) throw new Error(decision.error);
-    const hy = hyrosClient || createHyrosClient();
-    const fromDate = addDays(isoDatePT(now), -44);
+    const hyrosCfg = {
+      cycleCap: HYROS_CYCLE_CAP, listPages: HYROS_LIST_PAGES, accountClicks: HYROS_ACCOUNT_CLICKS,
+      refetchYoungerThanDays: 2, lookbackDays: 44, ...(config.hyros || {}),
+    };
+    const fromDate = addDays(isoDatePT(now), -hyrosCfg.lookbackDays);
     const toDate = isoDatePT(now);
     const leadPath = path.join(root, 'leads.json');
-    const cached = readJson(leadPath, { leads: [] });
-    const previous = new Map((cached.leads || []).map(lead => [lead.id, lead]));
-    const apiLeads = await listLeads(hy, fromDate, toDate);
-    const leads = [];
-    for (const apiLead of apiLeads) {
-      const id = String(apiLead.email || apiLead.id || '').toLowerCase();
-      const known = previous.get(id);
-      const created = new Date(apiLead.creationDate || apiLead.dateAdded || 0);
-      const recent = now.getTime() - created.getTime() < 2 * 24 * 3600 * 1000;
-      const normalized = leadFromApi(apiLead, known && !recent ? known.clicks : await listClicks(hy, apiLead.email));
-      if (known && !recent) normalized.clicks = known.clicks;
-      leads.push(normalized);
-    }
-    writeJson(leadPath, { leads });
-
-    const revenueByAd = {};
-    for (const accountId of (hyAccounts || hyrosAccounts())) {
-      const rows = await listRevenue(hy, accountId, windows.d3);
-      for (const row of rows) if (row.id) revenueByAd[row.id] = row;
-    }
+    const hyrosCache = readJson(leadPath, { leads: [], cursor: {} });
+    const knownLeads = (hyrosCache.leads || []).filter(lead => lead.fetchedAt);
 
     const earlyPath = path.join(root, 'early.json');
     const earlyDoc = readJson(earlyPath, { series: {}, history: [] });
-    const d3Credits = creditsForWindow(leads, windows.d3);
+    const d3Credits = creditsForWindow(knownLeads, windows.d3);
     const leadCounts = {};
     for (const ad of meta.ads) leadCounts[ad.id] = d3Credits.filter(credit => credit.adId === ad.id).length;
     const series = stampEarly(earlyDoc.series, meta.ads, leadCounts, now);
@@ -141,20 +126,68 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
 
     const drive = await driveIndex(root);
     const creatives = matchCreatives(meta.ads.map(ad => ({ ...ad, state: extractState(meta.campaigns.find(c => c.id === ad.campaignId)?.name || '') })), drive.files);
-    const dashboard = assembleDashboard({
-      config, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, leads,
-      revenueByAd, early: series, earlyHistory: history, budgetHistory: recentBudgets,
-      creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
-    });
-    dashboard.unavailableAccounts = decision.notes;
-    dashboard.accountCounts = meta.accountCounts || {};
-    const audit = applyAudit(readJson(path.join(root, 'audit.json'), { calls: [] }), dashboard.adsets, now);
-    writeJson(path.join(root, 'dashboard.json'), dashboard);
-    writeJson(path.join(root, 'audit.json'), audit);
+    const accountIds = [...new Set(meta.campaigns.map(row => row.accountId).filter(Boolean))];
+    const accountOfCampaign = new Map(meta.campaigns.map(row => [row.id, row.accountId]));
+    let hyrosError = null;
+    let hyrosCalls = 0;
+
+    const publish = (leadRows, statuses) => {
+      const dashboard = assembleDashboard({
+        config, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, leads: leadRows,
+        revenueByAd: {}, early: series, earlyHistory: history, budgetHistory: recentBudgets,
+        creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
+      });
+      dashboard.unavailableAccounts = decision.notes;
+      dashboard.accountCounts = meta.accountCounts || {};
+      dashboard.hyros = { byAccount: statuses };
+      for (const row of dashboard.adsets) {
+        const accountId = accountOfCampaign.get(row.campaignId) || '';
+        row.accountId = accountId;
+        row.hyrosStatus = statuses[accountId]?.status || 'pending';
+      }
+      const readyRows = dashboard.adsets.filter(row => row.hyrosStatus === 'ready');
+      if (readyRows.length) {
+        const audit = applyAudit(readJson(path.join(root, 'audit.json'), { calls: [] }), readyRows, now);
+        writeJson(path.join(root, 'audit.json'), audit);
+      }
+      writeJson(path.join(root, 'dashboard.json'), dashboard);
+      return dashboard;
+    };
+
+    const pending = Object.fromEntries(accountIds.map(id => [id, { status: 'pending', calls: 0, pending: 0 }]));
+    let dashboard = publish(knownLeads, pending);
+    console.log(`[mva] meta published: ${dashboard.adsets.length} ad sets; Hyros pending`);
+
+    try {
+      const hy = hyrosClient || createHyrosClient({ callCap: hyrosCfg.cycleCap });
+      const ordered = orderBySpend(accountIds, meta.adsets);
+      const result = await advanceHyros({
+        client: hy, accounts: ordered, index: buildIdIndex(meta.ads, meta.adsets, meta.campaigns),
+        cache: hyrosCache, now, fromDate, toDate,
+        listBudget: hyrosCfg.listPages, accountBudget: hyrosCfg.accountClicks, cycleCap: hyrosCfg.cycleCap,
+        refetchDays: hyrosCfg.refetchYoungerThanDays,
+        onProgress: (next) => {
+          writeJson(leadPath, next.cache);
+          dashboard = publish(next.cache.leads.filter(lead => lead.fetchedAt), next.statuses);
+        },
+      });
+      hyrosCalls = result.calls;
+      writeJson(leadPath, result.cache);
+      dashboard = publish(result.cache.leads.filter(lead => lead.fetchedAt), result.statuses);
+      const summary = ordered.map(id => `${id}=${result.statuses[id]?.status || 'pending'}:${result.statuses[id]?.calls || 0}`).join(' ');
+      console.log(`[mva] hyros calls=${result.calls} ${summary}`);
+    } catch (error) {
+      hyrosError = publicError(error.message);
+      console.error(`[mva] hyros partial: ${hyrosError}`);
+    }
+
     pruneOlderThan(path.join(root, 'snapshots'), 8 * 24 * 3600 * 1000, now.getTime());
-    const status = { ok: true, at: now.toISOString(), calls: { meta: meta.calls, hyros: hy.calls() }, adsets: dashboard.adsets.length, unavailable: decision.notes, error: null };
+    const status = {
+      ok: true, at: now.toISOString(), calls: { meta: meta.calls, hyros: hyrosCalls },
+      adsets: dashboard.adsets.length, unavailable: decision.notes, hyrosError, error: null,
+    };
     writeJson(statusPath, status);
-    console.log(`[mva] refresh finished: ${dashboard.adsets.length} ad sets${decision.notes.length ? `; ${decision.notes.join('; ')}` : ''}`);
+    console.log(`[mva] refresh finished: ${dashboard.adsets.length} ad sets${hyrosError ? `; Hyros partial: ${hyrosError}` : ''}`);
     return status;
   } catch (error) {
     const message = publicError(error.message);
