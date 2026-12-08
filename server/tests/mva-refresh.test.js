@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { createMetaClient, pullMeta } from '../mva/metaRead.js';
+import { createMetaClient, pullMeta, selectAccounts } from '../mva/metaRead.js';
 import { metaPublishDecision, orderAccounts, runRefresh } from '../mva/refresh.js';
 import { readJson, writeJson } from '../mva/store.js';
 
@@ -30,9 +30,11 @@ function insightRow(level) {
 
 function page(url) {
   if (url.includes(BAD) || url.includes(BIG)) return { error: { message: PERMISSION } };
+  if (url.includes('/ads?')) {
+    return { data: [{ id: 'ad', name: 'Ad', effective_status: 'ACTIVE', adset_id: 'set', campaign_id: 'camp', created_time: '2026-12-01T00:00:00+0000' }] };
+  }
   if (url.includes('/insights') && url.includes('level=adset')) return { data: [insightRow('adset')] };
   if (url.includes('/insights')) return { data: [insightRow('ad')] };
-  if (url.includes('creative')) return { ad: { id: 'ad', name: 'Ad', effective_status: 'ACTIVE', adset_id: 'set', campaign_id: 'camp', created_time: '2026-12-01T00:00:00+0000' } };
   if (url.includes('lifetime_budget')) return { camp: { id: 'camp', name: 'LSS - CA', effective_status: 'ACTIVE', daily_budget: '20000' } };
   if (url.includes('ids=')) return { set: { id: 'set', name: 'Set', effective_status: 'ACTIVE', campaign_id: 'camp' } };
   return { data: [] };
@@ -47,6 +49,27 @@ function client(handler, options = {}) {
     fetch: async (url) => ({ json: async () => handler(url) }),
   });
 }
+
+test('active-only reads stay on the allowlist and a delivered account is five GETs', async () => {
+  const urls = [];
+  const one = await pullMeta({
+    client: client(url => { urls.push(url); return page(url); }),
+    accounts: [GOOD],
+    windows,
+    token: 'read-token',
+  });
+  assert.equal(one.succeeded, 1);
+  assert.equal(one.calls, 5);
+  assert.equal(urls.length, 5);
+  assert.ok(urls.some(url => url.includes('/ads?') && url.includes('effective_status') && url.includes('ACTIVE')));
+  assert.ok(urls.some(url => url.includes('level=ad&') && url.includes('ad.effective_status')));
+  assert.ok(urls.some(url => url.includes('level=adset') && url.includes('adset.effective_status')));
+  assert.equal(urls.some(url => url.includes('time_range=') && !url.includes('time_ranges=')), false);
+  assert.deepEqual(selectAccounts(
+    ['act_1125965718442560', 'act_398928359758242', 'act_758516163121709', 'act_29300658139571561'],
+    ['1125965718442560', 'act_758516163121709'],
+  ), ['act_1125965718442560', 'act_758516163121709']);
+});
 
 test('an unreadable account is skipped, a finished account is published, and a capped account does not discard it', async () => {
   let calls = 0;
@@ -96,6 +119,9 @@ test('an unreadable account is skipped, a finished account is published, and a c
   let bigPages = 0;
   const capped = await pullMeta({
     client: client(url => {
+      if (url.includes(BIG) && url.includes('/ads?')) {
+        return { data: [{ id: 'big-ad', name: 'Big', effective_status: 'ACTIVE', adset_id: 'big-set', campaign_id: 'big-camp' }] };
+      }
       if (url.includes(BIG) && url.includes('/insights')) {
         bigPages += 1;
         return { data: [], paging: { next: `${url}&after=${bigPages}` } };
