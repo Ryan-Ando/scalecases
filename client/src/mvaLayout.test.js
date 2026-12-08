@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { accountName, groupByAccountCampaign, stateTotals } from './mvaLayout.js';
+
+const B2C = 'act_1125965718442560';
+const ZEMSKY = 'act_758516163121709';
+const ACC = 'act_398928359758242';
+
+function row(id, accountId, campaignId, campaignName, state, action, windows) {
+  return {
+    id, accountId, campaignId, campaignName, state, action,
+    windows: Object.fromEntries(Object.entries(windows).map(([key, [spend, hyrosLeads]]) => [key, { spend, hyrosLeads }])),
+  };
+}
+
+const rows = [
+  row('a', ACC, 'c-ca', 'LSS CA', 'CA', 'Keep', { d5: [600, 2], d3: [300, 1], d30: [3000, 10] }),
+  row('b', ZEMSKY, 'c-tx', 'CBO TX', 'TX', 'Kill', { d5: [2000, 5], d3: [1200, 2], d30: [9000, 20] }),
+  row('c', B2C, 'c-fl', 'LSS FL 2', 'FL', 'Watch', { d5: [300, 2], d3: [150, 1], d30: [1500, 10] }),
+  row('d', B2C, 'c-fl', 'LSS FL 2', 'FL', 'Keep', { d5: [100, 0], d3: [50, 0], d30: [500, 5] }),
+  row('e', B2C, 'c-nc', 'Test NC', 'NC', 'Scale', { d5: [900, 3], d3: [400, 2], d30: [2000, 8] }),
+  row('f', ZEMSKY, 'c-co', 'LSS CO 3', 'CO', 'Keep', { d5: [500, 0], d3: [200, 0], d30: [800, 2] }),
+];
+
+test('accounts come in the order B2C PPL, Zemsky, Accident Connect', () => {
+  const groups = groupByAccountCampaign(rows);
+  assert.deepEqual(groups.map(group => group.name), ['B2C PPL', 'Zemsky', 'Accident Connect']);
+  assert.equal(accountName('999'), 'Ad account ending 999');
+});
+
+test('each campaign gets its own block and keeps the incoming row order', () => {
+  const groups = groupByAccountCampaign(rows);
+  const b2c = groups[0];
+  // Test NC has more 3D spend (400) than LSS FL 2 (200), so it comes first.
+  assert.deepEqual(b2c.campaigns.map(campaign => campaign.campaignName), ['Test NC', 'LSS FL 2']);
+  const fl = b2c.campaigns[1];
+  assert.deepEqual(fl.rows.map(item => item.id), ['c', 'd']);
+  assert.deepEqual(fl.counts, { Kill: 0, Watch: 1, Scale: 0, Keep: 1 });
+  assert.equal(fl.totals.d3.spend, 200);
+  assert.equal(fl.totals.d3.hyrosLeads, 1);
+  assert.equal(fl.totals.d3.cpl, 200);
+});
+
+test('state totals are spend / Hyros leads per state, with all states last', () => {
+  const { states, all } = stateTotals(rows);
+  assert.deepEqual(states.map(item => item.state), ['TX', 'NC', 'CA', 'CO', 'FL']);
+  const fl = states.find(item => item.state === 'FL');
+  assert.deepEqual(fl.d3, { spend: 200, hyrosLeads: 1, cpl: 200 });
+  assert.deepEqual(fl.d30, { spend: 2000, hyrosLeads: 15, cpl: 2000 / 15 });
+  const co = states.find(item => item.state === 'CO');
+  assert.equal(co.d3.cpl, null, 'no Hyros leads means no CPL');
+  assert.equal(all.state, 'All states');
+  assert.equal(all.d3.spend, 2300);
+  assert.equal(all.d3.hyrosLeads, 6);
+  assert.equal(all.d3.cpl, 2300 / 6);
+});
+
+test('empty input gives no groups and an empty all-states row', () => {
+  assert.deepEqual(groupByAccountCampaign([]), []);
+  const { states, all } = stateTotals(undefined);
+  assert.deepEqual(states, []);
+  assert.equal(all.d5.cpl, null);
+});
