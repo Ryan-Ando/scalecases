@@ -2,14 +2,21 @@ import path from 'path';
 import { mvaRoot, readJson, writeJson } from './store.js';
 import { inRefreshWindow, pacificClock, slotFor, TZ } from './time.js';
 
+export function dashboardNeedsCatchup(dashboard, status) {
+  if (!dashboard || dashboard.ready === false) return true;
+  if (status && status.ok === false) return true;
+  return false;
+}
+
 export function createMvaSchedule({
   run, load = () => ({}), save = () => {}, now = () => new Date(), enabled = () => true,
-  gate = async () => ({ wait: false }), log = console,
+  gate = async () => ({ wait: false }), needsCatchup = () => false, log = console,
 } = {}) {
   const state = {
     lastSlot: null, lastSuccessAt: null, lastError: null, nextRetryAt: 0, attempts: 0,
     ...load(), running: false,
   };
+  let bootPending = true;
 
   async function tick() {
     if (!enabled() || state.running) return;
@@ -17,10 +24,16 @@ export function createMvaSchedule({
     if (current.getTime() < state.nextRetryAt) return;
     const clock = pacificClock(current);
     let key = slotFor(current);
+    let boot = false;
+    if (bootPending && inRefreshWindow(current)) {
+      bootPending = false;
+      boot = needsCatchup();
+    }
     if (!key && inRefreshWindow(current) && state.lastSuccessAt && current.getTime() - new Date(state.lastSuccessAt).getTime() >= 2 * 60 * 60 * 1000) {
       key = `${clock.date}Tcatchup`;
     }
-    if (!key || state.lastSlot === key) return;
+    if (boot && !key) key = `${clock.date}Tboot`;
+    if (!key || (state.lastSlot === key && !boot)) return;
     state.running = true;
     try {
       const gateResult = await gate();
@@ -98,6 +111,10 @@ export function startMvaSchedule({ run, gate = facebookQuiet, enabled = () => pr
     run, gate, enabled,
     load: () => readJson(file, {}),
     save: (state) => writeJson(file, state),
+    needsCatchup: () => dashboardNeedsCatchup(
+      readJson(path.join(mvaRoot(), 'dashboard.json'), null),
+      readJson(path.join(mvaRoot(), 'status.json'), null),
+    ),
   });
   void active.tick().catch(error => console.error('[mva]', error.message));
   const timer = setInterval(() => { void active.tick().catch(error => console.error('[mva]', error.message)); }, 60_000);
