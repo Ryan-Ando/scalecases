@@ -32,14 +32,27 @@ async function driveIndex(root) {
 }
 
 export function metaPublishDecision(meta) {
-  if (meta?.partial) {
-    return { publish: false, error: `Meta pages incomplete for ${meta.partial.account}: ${meta.partial.error}` };
-  }
   const notes = (meta?.unavailable || []).map(item => `account unavailable: ${item.account}: ${item.reason}`);
   if (!meta?.succeeded) {
     return { publish: false, error: notes.join('; ') || 'no Meta accounts succeeded' };
   }
   return { publish: true, notes };
+}
+
+// Previously unavailable accounts go last. Among the rest, fewer ad sets go first
+// so a large account cannot run ahead of one that will finish inside its budget.
+export function orderAccounts(accounts, dashboard) {
+  const counts = dashboard?.accountCounts || {};
+  const unavailable = new Set();
+  for (const line of dashboard?.unavailableAccounts || []) {
+    const match = String(line).match(/act_\d+/);
+    if (match) unavailable.add(match[0]);
+  }
+  return [...accounts].sort((a, b) => {
+    const rank = id => (unavailable.has(id) ? 1 : 0);
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    return (counts[a] || 0) - (counts[b] || 0);
+  });
 }
 
 export async function runRefresh({ now = new Date(), metaClient, hyrosClient, accounts, hyAccounts, dir } = {}) {
@@ -51,9 +64,10 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
   try {
     const config = loadConfig({ dir: root });
     const windows = allWindows(now);
+    const previousDash = readJson(path.join(root, 'dashboard.json'), null);
     const meta = await pullMeta({
       client: metaClient || createMetaClient({ token: readToken() }),
-      accounts: accounts || adAccounts(),
+      accounts: orderAccounts(accounts || adAccounts(), previousDash),
       windows,
       token: readToken(),
     });
@@ -133,6 +147,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
     });
     dashboard.unavailableAccounts = decision.notes;
+    dashboard.accountCounts = meta.accountCounts || {};
     const audit = applyAudit(readJson(path.join(root, 'audit.json'), { calls: [] }), dashboard.adsets, now);
     writeJson(path.join(root, 'dashboard.json'), dashboard);
     writeJson(path.join(root, 'audit.json'), audit);

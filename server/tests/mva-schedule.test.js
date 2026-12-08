@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMvaSchedule } from '../mva/schedule.js';
+import { createMvaSchedule, dashboardNeedsCatchup } from '../mva/schedule.js';
 import { slotFor } from '../mva/time.js';
 
 const silent = { error() {} };
@@ -56,6 +56,48 @@ test('a refresh that returns ok:false does not mark the slot successful', async 
   await schedule.tick();
   assert.equal(calls, 2);
   assert.equal(schedule.status().lastSlot, null);
+});
+
+test('boot catch-up reruns a slot that was saved as a success while the dashboard is down', async () => {
+  assert.equal(dashboardNeedsCatchup(null, null), true);
+  assert.equal(dashboardNeedsCatchup({ ready: false }, { ok: true }), true);
+  assert.equal(dashboardNeedsCatchup({ ready: true }, { ok: false }), true);
+  assert.equal(dashboardNeedsCatchup({ ready: true }, { ok: true }), false);
+
+  let now = new Date('2026-12-07T23:00:00Z');
+  let calls = 0;
+  const schedule = createMvaSchedule({
+    now: () => now,
+    log: silent,
+    save() {},
+    load: () => ({ lastSlot: '2026-12-07T15', lastSuccessAt: '2026-12-07T23:49:27.954Z', lastError: null, nextRetryAt: 0 }),
+    needsCatchup: () => true,
+    run: async () => { calls += 1; return { ok: true }; },
+  });
+  await schedule.tick();
+  await schedule.tick();
+  assert.equal(calls, 1);
+  assert.equal(schedule.status().lastSlot, '2026-12-07T15');
+  assert.equal(schedule.status().lastError, null);
+
+  calls = 0;
+  now = new Date('2026-12-08T08:00:00Z');
+  const overnight = createMvaSchedule({
+    now: () => now, log: silent, save() {}, needsCatchup: () => true,
+    run: async () => { calls += 1; },
+  });
+  await overnight.tick();
+  assert.equal(calls, 0);
+
+  now = new Date('2026-12-07T23:00:00Z');
+  const cooling = createMvaSchedule({
+    now: () => now, log: silent, save() {},
+    load: () => ({ lastSlot: '2026-12-07T15', nextRetryAt: now.getTime() + 60 * 60 * 1000 }),
+    needsCatchup: () => true,
+    run: async () => { calls += 1; },
+  });
+  await cooling.tick();
+  assert.equal(calls, 0);
 });
 
 test('three failures skip the slot and a quiet gate can postpone', async () => {
