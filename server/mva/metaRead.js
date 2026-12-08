@@ -219,6 +219,64 @@ function moneyFromMinor(value) {
   return value == null ? null : Number(value) / 100;
 }
 
+// All-status totals. No effective_status filter, so paused and deleted-but-delivered
+// campaigns and ad sets still count. Two GETs per account (usually one page each):
+//   1. level=campaign, time_ranges for d3/d5/d30 -> campaign spend per window.
+//   2. level=adset, the d30 range only, ids only -> ad set -> campaign index for
+//      Hyros leads credited to ad sets that are no longer active.
+const TOTAL_WINDOWS = ['d3', 'd5', 'd30'];
+
+function totalsUrl(account, token, level, windows) {
+  const ranges = Object.values(windows).map(window => ({ since: window.start, until: window.end }));
+  const params = new URLSearchParams({
+    level,
+    fields: level === 'campaign' ? 'campaign_id,campaign_name,spend' : 'adset_id,campaign_id,campaign_name',
+    time_ranges: JSON.stringify(ranges),
+    access_token: token,
+    limit: PAGE_LIMIT,
+  });
+  return `${FB_API}/${account}/insights?${params}`;
+}
+
+export async function pullTotals({ client, accounts, windows, token = readToken() }) {
+  const picked = Object.fromEntries(TOTAL_WINDOWS.filter(key => windows?.[key]).map(key => [key, windows[key]]));
+  const campaigns = [];
+  const adsets = [];
+  const unavailable = [];
+  for (const account of accounts) {
+    try {
+      const rows = await client.paged(totalsUrl(account, token, 'campaign', picked), account);
+      const byId = new Map();
+      for (const row of rows) {
+        const key = windowKey(row, picked);
+        if (!key || !row.campaign_id) continue;
+        if (!byId.has(row.campaign_id)) {
+          byId.set(row.campaign_id, { id: row.campaign_id, name: row.campaign_name || '', accountId: account, spend: {} });
+        }
+        byId.get(row.campaign_id).spend[key] = Number(row.spend) || 0;
+      }
+      const indexRows = picked.d30
+        ? await client.paged(totalsUrl(account, token, 'adset', { d30: picked.d30 }), account)
+        : [];
+      const seen = new Set();
+      for (const row of indexRows) {
+        if (!row.adset_id || seen.has(row.adset_id)) continue;
+        seen.add(row.adset_id);
+        adsets.push({ id: row.adset_id, campaignId: row.campaign_id || '', accountId: account });
+        if (row.campaign_id && !byId.has(row.campaign_id)) {
+          byId.set(row.campaign_id, { id: row.campaign_id, name: row.campaign_name || '', accountId: account, spend: {} });
+        }
+      }
+      campaigns.push(...byId.values());
+    } catch (error) {
+      const reason = unavailableReason(error);
+      console.error(`[mva] totals unavailable: ${account}: ${reason}`);
+      unavailable.push({ account, reason });
+    }
+  }
+  return { campaigns, adsets, unavailable, windows: Object.keys(picked) };
+}
+
 export async function pullMeta({ client, accounts, windows, token = readToken() }) {
   const unavailable = [];
   const campaigns = [];

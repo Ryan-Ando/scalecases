@@ -1,7 +1,7 @@
 import { Component, Fragment, useEffect, useMemo, useState } from 'react';
 import MvaSparkline from './mvaSparkline.jsx';
 import { describeFreshness } from './mvaFreshness.js';
-import { groupByAccountCampaign, stateTotals } from './mvaLayout.js';
+import { campaignAllStatus, groupByAccountCampaign, stateTable } from './mvaLayout.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
@@ -238,7 +238,7 @@ export function MvaAdsBotView() {
   }
 
   const accountGroups = useMemo(() => groupByAccountCampaign(visible), [visible]);
-  const byState = useMemo(() => stateTotals(adsets), [adsets]);
+  const byState = useMemo(() => stateTable(doc), [doc]);
 
   const toggleRow = (id) => setOpen(current => {
     const next = new Set(current);
@@ -303,7 +303,7 @@ export function MvaAdsBotView() {
           <h2 style={{ fontSize: 17, marginBottom: 10, paddingBottom: 6, borderBottom: '2px solid var(--border)' }}>
             {account.name}
             <span style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 400, marginLeft: 8 }}>
-              {account.campaigns.length} campaign{account.campaigns.length === 1 ? '' : 's'} · {account.adsetCount} ad set{account.adsetCount === 1 ? '' : 's'}
+              Live ad sets · {account.campaigns.length} campaign{account.campaigns.length === 1 ? '' : 's'} · {account.adsetCount} live ad set{account.adsetCount === 1 ? '' : 's'}
             </span>
           </h2>
           {account.campaigns.map(campaign => (
@@ -314,13 +314,14 @@ export function MvaAdsBotView() {
                   {campaign.campaignName}
                 </h3>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  {campaign.rows.length} ad set{campaign.rows.length === 1 ? '' : 's'}:{' '}
+                  {campaign.rows.length} live ad set{campaign.rows.length === 1 ? '' : 's'}:{' '}
                   {ACTIONS.filter(action => campaign.counts[action] > 0).map((action, index) => (
                     <span key={action}>{index > 0 ? ', ' : ''}<Chip action={action} /> {campaign.counts[action]}</span>
                   ))}
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: 12, margin: '4px 0 10px' }}>
+              <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: 12, margin: '4px 0 2px' }}>
+                <span style={{ color: 'var(--text-muted)', minWidth: 110 }}>Live ad sets</span>
                 {WINDOWS.map(([label, key]) => (
                   <span key={key}>
                     <span style={{ color: 'var(--text-muted)' }}>{label}</span> CPL <strong>{money(campaign.totals[key].cpl)}</strong>
@@ -328,6 +329,21 @@ export function MvaAdsBotView() {
                   </span>
                 ))}
               </div>
+              {(() => {
+                const whole = campaignAllStatus(doc, campaign.campaignId);
+                if (!whole) return <div style={{ marginBottom: 8 }} />;
+                return (
+                  <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: 12, margin: '0 0 10px' }}>
+                    <span style={{ color: 'var(--text-muted)', minWidth: 110 }}>Whole campaign</span>
+                    {WINDOWS.map(([label, key]) => (
+                      <span key={key}>
+                        <span style={{ color: 'var(--text-muted)' }}>{label}</span> CPL <strong>{money(whole[key]?.cpl)}</strong>
+                        <span style={{ color: 'var(--text-muted)' }}>{' '}({money(whole[key]?.spend)} · {num(whole[key]?.hyrosLeads)} Hyros)</span>
+                      </span>
+                    ))}
+                  </div>
+                );
+              })()}
               <AdsetTable rows={campaign.rows} onSort={changeSort} open={open} onToggle={toggleRow} />
             </section>
           ))}
@@ -341,8 +357,15 @@ export function MvaAdsBotView() {
       <section style={{ marginTop: 16, padding: 12, border: '1px solid var(--border)', borderRadius: 8 }}>
         <h2 style={{ fontSize: 15, marginBottom: 4 }}>Cost per lead by state</h2>
         <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>
-          CPL is spend-weighted: total spend divided by total Hyros leads in the window. All states combined is the last row.
+          {byState.source === 'all'
+            ? 'Whole-account totals: campaign-level spend for every campaign and ad set, paused ones included, divided by all Hyros leads in the window. Leads that cannot be tied to a campaign count in their Hyros state and are shown as unattr. All states combined is the last row.'
+            : 'Live ad sets only: this snapshot has no campaign-level totals yet, so paused ad sets are missing from these sums.'}
         </p>
+        {!byState.complete && (
+          <p style={{ color: '#f59e0b', fontSize: 12, marginBottom: 8 }}>
+            Missing accounts: {byState.unavailableAccounts.join(', ')}. Totals are low.
+          </p>
+        )}
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
             <thead>
@@ -364,7 +387,10 @@ export function MvaAdsBotView() {
                       <Fragment key={key}>
                         <td style={{ ...cell, fontWeight: 700 }}>{money(item[key].cpl)}</td>
                         <td style={cell}>{money(item[key].spend)}</td>
-                        <td style={cell}>{num(item[key].hyrosLeads)}</td>
+                        <td style={cell}>
+                          {num(item[key].hyrosLeads)}
+                          {item[key].unattributedLeads > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> (incl. {num(item[key].unattributedLeads)} unattr.)</span>}
+                        </td>
                       </Fragment>
                     ))}
                   </tr>

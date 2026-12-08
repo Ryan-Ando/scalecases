@@ -1,3 +1,4 @@
+import { stateFromStage } from './stateTotals.js';
 import { isoDatePT } from './time.js';
 
 const HYROS_BASE = 'https://api.hyros.com/v1/api/v1.0';
@@ -153,6 +154,9 @@ function remember(map, lead) {
   if (!id) return null;
   const existing = map.get(id) || { id, clicks: null, fetchedAt: '', accountId: '' };
   existing.creationDate = lead.creationDate || leadFromApi(lead, []).creationDate || existing.creationDate || '';
+  // Hyros state (current stage name). Only used to place unattributed leads in state totals.
+  const state = stateFromStage(lead);
+  if (state) existing.state = state;
   map.set(id, existing);
   return existing;
 }
