@@ -122,3 +122,27 @@ export function stateTotals(rows) {
   const all = { state: 'All states', adsetCount: (rows || []).length, ...totalsFor(rows) };
   return { states, all };
 }
+
+// Prefer the server's all-status state totals (campaign-level spend, every Hyros
+// lead). Falls back to summing live ad set rows only when the payload predates
+// them, and says so through `source`.
+export function stateTable(doc) {
+  const server = doc?.stateTotals;
+  if (server && Array.isArray(server.states) && server.all) {
+    return {
+      source: 'all',
+      states: server.states,
+      all: { ...server.all, state: 'All states' },
+      unattributed: server.unattributed || {},
+      complete: server.complete !== false,
+      unavailableAccounts: server.unavailableAccounts || [],
+    };
+  }
+  const live = stateTotals(doc?.adsets || []);
+  return { source: 'live', ...live, unattributed: {}, complete: true, unavailableAccounts: [] };
+}
+
+// All-status totals for one campaign (paused ad sets included), or null.
+export function campaignAllStatus(doc, campaignId) {
+  return doc?.stateTotals?.campaigns?.[campaignId] || null;
+}

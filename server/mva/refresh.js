@@ -6,7 +6,8 @@ import { stampEarly, summarizeSeries } from './earlyLife.js';
 import { advanceHyros, buildIdIndex, createHyrosClient, HYROS_ACCOUNT_CLICKS, HYROS_CYCLE_CAP, HYROS_LIST_PAGES, orderBySpend } from './hyrosRead.js';
 import { creditsForWindow } from './leads.js';
 import { assembleDashboard } from './metrics.js';
-import { adAccounts, createMetaClient, publicError, pullMeta, readToken, selectAccounts } from './metaRead.js';
+import { adAccounts, createMetaClient, publicError, pullMeta, pullTotals, readToken, selectAccounts } from './metaRead.js';
+import { computeStateTotals } from './stateTotals.js';
 import { mvaRoot, pruneOlderThan, readJson, writeJson } from './store.js';
 import { addDays, allWindows, isoDatePT } from './time.js';
 
@@ -65,14 +66,15 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
     const config = loadConfig({ dir: root });
     const windows = allWindows(now);
     const previousDash = readJson(path.join(root, 'dashboard.json'), null);
-    const meta = await pullMeta({
-      client: metaClient || createMetaClient({ token: readToken() }),
-      accounts: orderAccounts(accounts || selectAccounts(adAccounts(), config.metaAccounts), previousDash),
-      windows,
-      token: readToken(),
-    });
+    const client = metaClient || createMetaClient({ token: readToken() });
+    const metaAccounts = orderAccounts(accounts || selectAccounts(adAccounts(), config.metaAccounts), previousDash);
+    const meta = await pullMeta({ client, accounts: metaAccounts, windows, token: readToken() });
     const decision = metaPublishDecision(meta);
     if (!decision.publish) throw new Error(decision.error);
+    // All-status campaign spend and the full ad set -> campaign index. Never blocks publishing.
+    const unavailableMeta = new Set((meta.unavailable || []).map(item => item.account));
+    const totals = await pullTotals({ client, accounts: metaAccounts.filter(id => !unavailableMeta.has(id)), windows, token: readToken() });
+    for (const item of meta.unavailable || []) totals.unavailable.push(item);
     const hyrosCfg = {
       cycleCap: HYROS_CYCLE_CAP, listPages: HYROS_LIST_PAGES, accountClicks: HYROS_ACCOUNT_CLICKS,
       refetchYoungerThanDays: 2, lookbackDays: 44, ...(config.hyros || {}),
@@ -138,6 +140,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
         creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
       });
       dashboard.unavailableAccounts = decision.notes;
+      dashboard.stateTotals = computeStateTotals({ totals, active: meta, leads: leadRows, windows, now });
       dashboard.accountCounts = meta.accountCounts || {};
       dashboard.hyros = { byAccount: statuses };
       for (const row of dashboard.adsets) {
@@ -162,7 +165,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       const hy = hyrosClient || createHyrosClient({ callCap: hyrosCfg.cycleCap });
       const ordered = orderBySpend(accountIds, meta.adsets);
       const result = await advanceHyros({
-        client: hy, accounts: ordered, index: buildIdIndex(meta.ads, meta.adsets, meta.campaigns),
+        client: hy, accounts: ordered, index: buildIdIndex(meta.ads, [...meta.adsets, ...totals.adsets], [...meta.campaigns, ...totals.campaigns]),
         cache: hyrosCache, now, fromDate, toDate,
         listBudget: hyrosCfg.listPages, accountBudget: hyrosCfg.accountClicks, cycleCap: hyrosCfg.cycleCap,
         refetchDays: hyrosCfg.refetchYoungerThanDays,
@@ -183,7 +186,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
 
     pruneOlderThan(path.join(root, 'snapshots'), 8 * 24 * 3600 * 1000, now.getTime());
     const status = {
-      ok: true, at: now.toISOString(), calls: { meta: meta.calls, hyros: hyrosCalls },
+      ok: true, at: now.toISOString(), calls: { meta: client.calls ? client.calls() : meta.calls, hyros: hyrosCalls },
       adsets: dashboard.adsets.length, unavailable: decision.notes, hyrosError, error: null,
     };
     writeJson(statusPath, status);

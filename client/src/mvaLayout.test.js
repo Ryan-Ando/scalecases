@@ -61,3 +61,31 @@ test('empty input gives no groups and an empty all-states row', () => {
   assert.deepEqual(states, []);
   assert.equal(all.d5.cpl, null);
 });
+
+test('the state table uses the server all-status totals when the payload has them', async () => {
+  const { stateTable, campaignAllStatus } = await import('./mvaLayout.js');
+  const cell = (spend, attributed, unattributed) => ({ spend, attributedLeads: attributed, unattributedLeads: unattributed, hyrosLeads: attributed + unattributed, cpl: spend / (attributed + unattributed) });
+  const doc = {
+    adsets: rows,
+    stateTotals: {
+      states: [{ state: 'TX', d5: cell(38964, 102, 2), d3: cell(21667, 53, 2), d30: cell(244460, 592, 14) }],
+      all: { state: 'All states', d5: cell(136739, 419, 13), d3: cell(77260, 237, 11), d30: cell(851829, 2681, 68) },
+      campaigns: { 'c-tx': { id: 'c-tx', d3: { spend: 9234, hyrosLeads: 21, cpl: 9234 / 21 } } },
+      unattributed: { d3: { total: 11 } },
+      complete: true,
+    },
+  };
+  const table = stateTable(doc);
+  assert.equal(table.source, 'all');
+  assert.equal(table.states[0].d30.spend, 244460, 'not the live-row sum (9000)');
+  assert.equal(table.all.d30.hyrosLeads, 2749);
+  assert.equal(campaignAllStatus(doc, 'c-tx').d3.spend, 9234);
+  assert.equal(campaignAllStatus(doc, 'nope'), null);
+});
+
+test('an older payload without stateTotals falls back to live rows and says so', async () => {
+  const { stateTable } = await import('./mvaLayout.js');
+  const table = stateTable({ adsets: rows });
+  assert.equal(table.source, 'live');
+  assert.equal(table.all.d3.spend, 2300);
+});
