@@ -1,5 +1,6 @@
 import { Component, Fragment, useEffect, useMemo, useState } from 'react';
 import MvaSparkline from './mvaSparkline.jsx';
+import { describeFreshness } from './mvaFreshness.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
@@ -34,9 +35,33 @@ function Chip({ action }) {
   return <strong style={{ color }}>{action}</strong>;
 }
 
+const TONE = {
+  neutral: { border: 'var(--border)', background: 'var(--surface)' },
+  amber: { border: '#f59e0b', background: 'rgba(245, 158, 11, 0.1)' },
+  red: { border: '#fb9292', background: 'rgba(251, 146, 146, 0.1)' },
+};
+
+export function FreshnessBanner({ status, dashboard, now }) {
+  const view = describeFreshness({ status, dashboard, now });
+  const tone = TONE[view.tone] || TONE.neutral;
+  return (
+    <div style={{
+      border: `1px solid ${tone.border}`, background: tone.background, borderRadius: 8,
+      padding: '10px 12px', marginBottom: 12, fontSize: 13,
+    }}>
+      {view.empty && <div>{view.headline}</div>}
+      {view.lines.map(line => <div key={line}>{line}</div>)}
+      {view.error && <div style={{ color: '#fb9292', marginTop: 4 }}>{view.error}</div>}
+    </div>
+  );
+}
+
 export function MvaAdsBotView() {
   const [doc, setDoc] = useState(null);
   const [audit, setAudit] = useState(null);
+  const [status, setStatus] = useState(null);
+  const [loaded, setLoaded] = useState(false);
+  const [now, setNow] = useState(() => new Date());
   const [error, setError] = useState('');
   const [stateFilter, setStateFilter] = useState('all');
   const [campaignFilter, setCampaignFilter] = useState('all');
@@ -46,22 +71,30 @@ export function MvaAdsBotView() {
 
   async function load() {
     try {
-      const [dash, log] = await Promise.all([
+      const [dash, log, stamp] = await Promise.all([
         fetch(`${BASE}/api/mva/dashboard`).then(response => response.json()),
         fetch(`${BASE}/api/mva/audit`).then(response => response.json()),
+        fetch(`${BASE}/api/mva/status`).then(response => response.json()).catch(() => null),
       ]);
       setDoc(dash);
       setAudit(log);
+      setStatus(stamp);
       setError('');
     } catch (err) {
       setError(err.message || 'The dashboard could not be loaded.');
+    } finally {
+      setLoaded(true);
     }
   }
 
   useEffect(() => {
     load();
     const timer = setInterval(load, 180000);
-    return () => clearInterval(timer);
+    const clock = setInterval(() => setNow(new Date()), 60000);
+    return () => {
+      clearInterval(timer);
+      clearInterval(clock);
+    };
   }, []);
 
   const adsets = doc?.adsets || [];
@@ -119,10 +152,10 @@ export function MvaAdsBotView() {
           <h1 style={{ fontSize: 20, marginBottom: 4 }}>Mva Ads Bot</h1>
           <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
             Read only. The action uses the 3-day window. 5-day and 30-day numbers are context. Hyros leads are the cost-per-lead count.
-            {doc?.generatedAt ? ` Updated ${new Date(doc.generatedAt).toLocaleString()}.` : ''}
           </div>
         </div>
       </div>
+      {loaded && <FreshnessBanner status={status} dashboard={doc} now={now} />}
       {error && <div style={{ color: '#fb9292', marginBottom: 12 }}>{error}</div>}
       {doc && doc.ready === false && <div style={{ color: 'var(--text-muted)', marginBottom: 12 }}>No snapshot yet. The scheduler publishes the first one between 7:00 and 23:00 Pacific.</div>}
       {(doc?.unavailableAccounts || []).length > 0 && (
