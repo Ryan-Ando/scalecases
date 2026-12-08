@@ -6,7 +6,7 @@ import { stampEarly, summarizeSeries } from './earlyLife.js';
 import { createHyrosClient, hyrosAccounts, leadFromApi, listClicks, listLeads, listRevenue } from './hyrosRead.js';
 import { creditsForWindow } from './leads.js';
 import { assembleDashboard } from './metrics.js';
-import { adAccounts, createMetaClient, publicError, pullMeta, readToken } from './metaRead.js';
+import { adAccounts, createMetaClient, publicError, pullMeta, readToken, selectAccounts } from './metaRead.js';
 import { mvaRoot, pruneOlderThan, readJson, writeJson } from './store.js';
 import { addDays, allWindows, isoDatePT } from './time.js';
 
@@ -67,7 +67,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
     const previousDash = readJson(path.join(root, 'dashboard.json'), null);
     const meta = await pullMeta({
       client: metaClient || createMetaClient({ token: readToken() }),
-      accounts: orderAccounts(accounts || adAccounts(), previousDash),
+      accounts: orderAccounts(accounts || selectAccounts(adAccounts(), config.metaAccounts), previousDash),
       windows,
       token: readToken(),
     });

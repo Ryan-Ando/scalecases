@@ -3,20 +3,36 @@ const GAP_MS = 1000;
 // Graph's max page size for these edges. Fewer calls come from combining windows, not a bigger page.
 const PAGE_LIMIT = '500';
 const ID_BATCH = 50;
-// Two insight calls (all windows) plus id lookups. A full-library ads list was ~16 pages and ate the shared cap.
-export const PER_ACCOUNT_BUDGET = 12;
-export const GLOBAL_CALL_CAP = 80;
+// A filtered active account is about 5 calls. 10 leaves one extra insights page and one extra id batch.
+// Three accounts at that budget stay under the 40-call cycle ceiling.
+export const PER_ACCOUNT_BUDGET = 10;
+export const GLOBAL_CALL_CAP = 40;
+const ACTIVE_FILTER = JSON.stringify([{ field: 'effective_status', operator: 'IN', value: ['ACTIVE'] }]);
 
 export function readToken() {
   return process.env.MVA_FB_ACCESS_TOKEN || process.env.FB_ACCESS_TOKEN || '';
 }
 
+export function normalizeAccountId(id) {
+  const trimmed = String(id || '').trim();
+  if (!trimmed) return '';
+  return trimmed.startsWith('act_') ? trimmed : `act_${trimmed}`;
+}
+
 export function adAccounts() {
   return (process.env.FB_AD_ACCOUNTS || '')
     .split(',')
-    .map(item => item.trim())
-    .filter(Boolean)
-    .map(id => (id.startsWith('act_') ? id : `act_${id}`));
+    .map(normalizeAccountId)
+    .filter(id => id && id !== 'act_');
+}
+
+// Allowlist wins. An id in the allowlist that is not on this server's token is skipped.
+// An empty allowlist keeps every configured account.
+export function selectAccounts(envAccounts, allowlist) {
+  const allowed = [...new Set((allowlist || []).map(normalizeAccountId).filter(id => id && id !== 'act_'))];
+  if (!allowed.length) return [...envAccounts];
+  const configured = new Set(envAccounts.map(normalizeAccountId));
+  return allowed.filter(id => configured.has(id));
 }
 
 export function metaResultCount(row) {
@@ -133,12 +149,18 @@ export function createMetaClient({
 const AD_FIELDS = 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,inline_link_clicks,unique_inline_link_clicks,cpm,ctr,actions,cost_per_result';
 const ADSET_FIELDS = 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,inline_link_clicks,unique_inline_link_clicks,cpm,ctr,actions,cost_per_result';
 
+function statusFilter(level) {
+  const field = level === 'ad' ? 'ad.effective_status' : 'adset.effective_status';
+  return JSON.stringify([{ field, operator: 'IN', value: ['ACTIVE'] }]);
+}
+
 function insightsUrl(account, token, level, windows) {
   const ranges = Object.values(windows).map(window => ({ since: window.start, until: window.end }));
   const params = new URLSearchParams({
     level,
     fields: level === 'ad' ? AD_FIELDS : ADSET_FIELDS,
     time_ranges: JSON.stringify(ranges),
+    filtering: statusFilter(level),
     use_unified_attribution_setting: 'true',
     action_report_time: 'impression',
     access_token: token,
@@ -147,11 +169,14 @@ function insightsUrl(account, token, level, windows) {
   return `${FB_API}/${account}/insights?${params}`;
 }
 
-function singleRangeUrl(account, token, level, window) {
-  return insightsUrl(account, token, level, { only: window }).replace(
-    /time_ranges=[^&]+/,
-    `time_range=${encodeURIComponent(JSON.stringify({ since: window.start, until: window.end }))}`,
-  );
+function activeAdsUrl(account, token) {
+  const params = new URLSearchParams({
+    fields: 'id,name,effective_status,adset_id,campaign_id,created_time,creative{thumbnail_url}',
+    filtering: ACTIVE_FILTER,
+    access_token: token,
+    limit: PAGE_LIMIT,
+  });
+  return `${FB_API}/${account}/ads?${params}`;
 }
 
 function windowKey(row, windows) {
@@ -164,18 +189,9 @@ function windowKey(row, windows) {
 }
 
 async function insightRows(client, account, token, level, windows) {
-  try {
-    return await client.paged(insightsUrl(account, token, level, windows), account);
-  } catch (error) {
-    if (error.partial || error.accountLimited || Object.keys(windows).length < 2) throw error;
-    if (!/time[_ ]range/i.test(error.message || '')) throw error;
-    const rows = [];
-    for (const window of Object.values(windows)) {
-      const part = await client.paged(singleRangeUrl(account, token, level, window), account);
-      rows.push(...part.map(row => ({ ...row, date_start: row.date_start || window.start, date_stop: row.date_stop || window.end })));
-    }
-    return rows;
-  }
+  // No per-window fallback. A rejected time_ranges call is one failure for this
+  // account, not 4 extra calls that burn the budget.
+  return client.paged(insightsUrl(account, token, level, windows), account);
 }
 
 async function lookupIds(client, account, token, ids, fields) {
@@ -215,8 +231,10 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
 
   for (const account of accounts) {
     try {
-      const adInsights = await insightRows(client, account, token, 'ad', windows);
-      const adsetInsights = await insightRows(client, account, token, 'adset', windows);
+      const adEdge = await client.paged(activeAdsUrl(account, token), account);
+      const activeAds = adEdge.filter(row => row && row.effective_status === 'ACTIVE');
+      const adInsights = activeAds.length ? await insightRows(client, account, token, 'ad', windows) : [];
+      const adsetInsights = activeAds.length ? await insightRows(client, account, token, 'adset', windows) : [];
       const localAdMetrics = new Map();
       const localAdsetMetrics = new Map();
       for (const row of adInsights) {
@@ -231,21 +249,19 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
         if (!localAdsetMetrics.has(row.adset_id)) localAdsetMetrics.set(row.adset_id, {});
         localAdsetMetrics.get(row.adset_id)[key] = insightMetrics(row);
       }
-      const adIds = [...localAdMetrics.keys()];
-      const adsetIds = [...new Set([...localAdsetMetrics.keys(), ...adInsights.map(row => row.adset_id)])];
-      const campaignIds = [...new Set([...adInsights, ...adsetInsights].map(row => row.campaign_id))];
-      const adRows = await lookupIds(client, account, token, adIds, 'id,name,effective_status,adset_id,campaign_id,created_time,creative{thumbnail_url}');
+      const adsetIds = [...new Set(activeAds.map(row => row.adset_id))];
+      const campaignIds = [...new Set(activeAds.map(row => row.campaign_id))];
       const adsetRows = await lookupIds(client, account, token, adsetIds, 'id,name,effective_status,campaign_id,daily_budget,updated_time');
       const campaignRows = await lookupIds(client, account, token, campaignIds, 'id,name,effective_status,daily_budget,lifetime_budget,updated_time');
-      const localAds = adRows.map(row => ({
+      const localAds = activeAds.map(row => ({
         id: row.id, name: row.name, status: row.effective_status, adsetId: row.adset_id,
         campaignId: row.campaign_id, createdTime: row.created_time || null,
         thumbnailUrl: row.creative?.thumbnail_url || null, metrics: {}, accountId: account,
       }));
-      const localAdsets = adsetRows.map(row => ({
+      const localAdsets = adsetRows.filter(row => row.effective_status === 'ACTIVE').map(row => ({
         id: row.id, name: row.name, status: row.effective_status, campaignId: row.campaign_id, metrics: {}, accountId: account,
       }));
-      const localCampaigns = campaignRows.map(row => ({
+      const localCampaigns = campaignRows.filter(row => row.effective_status === 'ACTIVE').map(row => ({
         id: row.id, name: row.name, status: row.effective_status, accountId: account,
         dailyBudget: moneyFromMinor(row.daily_budget),
         lifetimeBudget: moneyFromMinor(row.lifetime_budget),
@@ -267,5 +283,8 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
 
   for (const ad of ads) ad.metrics = adMetrics.get(ad.id) || {};
   for (const adset of adsets) adset.metrics = adsetMetrics.get(adset.id) || {};
+  const used = client.accountCalls ? client.accountCalls() : {};
+  const detail = Object.entries(used).map(([id, count]) => `${id}=${count}`).join(' ');
+  console.log(`[mva] meta calls total=${client.calls?.() ?? 0}${detail ? ` ${detail}` : ''}`);
   return { campaigns, adsets, ads, unavailable, partial: null, succeeded, accountCounts, calls: client.calls() };
 }
