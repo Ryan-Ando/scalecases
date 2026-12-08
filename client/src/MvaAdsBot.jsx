@@ -1,6 +1,7 @@
 import { Component, Fragment, useEffect, useMemo, useState } from 'react';
 import MvaSparkline from './mvaSparkline.jsx';
 import { describeFreshness } from './mvaFreshness.js';
+import { groupByAccountCampaign, stateTotals } from './mvaLayout.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
@@ -56,6 +57,100 @@ export function FreshnessBanner({ status, dashboard, now }) {
   );
 }
 
+const WINDOWS = [['5D', 'd5'], ['3D', 'd3'], ['30D', 'd30']];
+
+const CELL = { padding: 6, borderBottom: '1px solid var(--border)' };
+
+function AdsetTableHead({ onSort }) {
+  return (
+    <thead>
+      <tr>
+        {[
+          ['name', 'Ad set'], ['action', 'Action'],
+          ['cpl5', 'CPL 5D'], ['cpl3', 'CPL 3D'], ['cpl30', 'CPL 30D'],
+          ['leads5', 'Hyros leads 5D'], ['leads3', 'Hyros leads 3D'], ['meta', 'Meta leads 3D'], ['leads30', 'Hyros leads 30D'],
+          ['spend5', 'Spend 5D'], ['spend3', 'Spend 3D'], ['spend30', 'Spend 30D'],
+          ['cpm', 'CPM'], ['cpulc', 'Cost / unique click'], ['hyrosRevenue', 'Hyros revenue'],
+          ['velocity', 'Velocity'], ['ctrDecay', 'CTR decay'], ['hookRate', 'Hook rate'], ['state', 'State'],
+        ].map(([key, label]) => (
+          <th key={key} style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', cursor: 'pointer' }}
+            onClick={() => onSort(key)}>{label}</th>
+        ))}
+        <th style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)' }}>First 12h</th>
+      </tr>
+    </thead>
+  );
+}
+
+// One campaign's ad set table. Same columns and row order as the old flat list.
+export function AdsetTable({ rows, open, onToggle, onSort }) {
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+        <AdsetTableHead onSort={onSort} />
+        <tbody>
+          {rows.map(row => (
+            <Fragment key={row.id}>
+              <tr onClick={() => onToggle(row.id)} style={{ cursor: 'pointer' }}>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>
+                  <div>{row.name}</div>
+                  <div style={{ color: 'var(--text-muted)' }}>{row.campaignName}{row.alreadyOff ? ' · already off' : ''}{row.leadMismatch ? ' · lead mismatch' : ''}</div>
+                </td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} title={row.reason}><Chip action={row.action} /></td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.cpl)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)', fontWeight: 700 }}>{money(row.windows?.d3?.cpl)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.cpl)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d5?.hyrosLeads)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.hyrosLeads)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.metaLeads)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d30?.hyrosLeads)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.spend)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d3?.spend)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.spend)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.cpm)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.cpulc)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.hyrosRevenue)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.velocity == null ? '—' : `${money(row.velocity)}/h`}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.ctrDecay == null ? '—' : row.ctrDecay.toFixed(2)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{pct(row.hookRate)}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.state || '—'}</td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}><MvaSparkline points={row.sparkline} /></td>
+              </tr>
+              {open.has(row.id) && (row.ads || []).map(ad => (
+                <tr key={ad.id} style={{ background: 'rgba(255,255,255,0.02)' }}>
+                  <td style={{ padding: '6px 6px 6px 18px', borderBottom: '1px solid var(--border)' }}>
+                    {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}
+                    {ad.leadMismatch ? <div style={{ color: '#f59e0b' }}>Meta leads {num(ad.windows?.d3?.metaLeads)} vs Hyros leads {num(ad.windows?.d3?.hyrosLeads)} · revenue {money(ad.hyrosRevenue)}</div> : null}
+                  </td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} />
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.cpl)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpl)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.cpl)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d5?.hyrosLeads)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.hyrosLeads)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.metaLeads)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d30?.hyrosLeads)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.spend)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.spend)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.spend)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpm)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpulc)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.hyrosRevenue)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>—</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{ad.ctrDecay == null ? '—' : ad.ctrDecay.toFixed(2)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{pct(ad.hookRate)}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{ad.state || row.state || '—'}</td>
+                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}><MvaSparkline points={ad.sparkline} /></td>
+                </tr>
+              ))}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function MvaAdsBotView() {
   const [doc, setDoc] = useState(null);
   const [audit, setAudit] = useState(null);
@@ -97,7 +192,7 @@ export function MvaAdsBotView() {
     };
   }, []);
 
-  const adsets = doc?.adsets || [];
+  const adsets = useMemo(() => doc?.adsets || [], [doc]);
   const states = useMemo(() => [...new Set(adsets.map(row => row.state).filter(Boolean))].sort(), [adsets]);
   const campaigns = useMemo(() => {
     const rows = stateFilter === 'all' ? adsets : adsets.filter(row => row.state === stateFilter);
@@ -142,8 +237,15 @@ export function MvaAdsBotView() {
     });
   }
 
-  const disagreements = (doc?.contradictions || []).filter(item => item.kind !== 'info');
-  const notes = (doc?.contradictions || []).filter(item => item.kind === 'info');
+  const accountGroups = useMemo(() => groupByAccountCampaign(visible), [visible]);
+  const byState = useMemo(() => stateTotals(adsets), [adsets]);
+
+  const toggleRow = (id) => setOpen(current => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const changeSort = (key) => setSort(current => ({ key, dir: current.key === key ? -current.dir : 1 }));
 
   return (
     <div style={{ padding: 20, minWidth: 0 }}>
@@ -185,33 +287,6 @@ export function MvaAdsBotView() {
         ))}
       </div>
 
-      <section style={{ marginBottom: 16 }}>
-        <h2 style={{ fontSize: 15, marginBottom: 6 }}>SOP contradictions</h2>
-        <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>
-          Review flags only. {doc?.sop?.url ? <a href={doc.sop.url} style={{ color: '#82d9a2' }}>SOP source</a> : 'SOP source'} does not change the action.
-        </p>
-        {disagreements.length === 0 && <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No disagreements in this snapshot.</div>}
-        {disagreements.length > 0 && (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-              <thead><tr>{['Rule', 'Ad set', 'Action', 'What the SOP says', 'Numbers'].map(label => <th key={label} style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)' }}>{label}</th>)}</tr></thead>
-              <tbody>
-                {disagreements.map((item, index) => (
-                  <tr key={`${item.id}-${item.entityId}-${index}`}>
-                    <td style={{ padding: 6 }}>{item.id}</td>
-                    <td style={{ padding: 6 }}>{item.name}</td>
-                    <td style={{ padding: 6 }}><Chip action={item.action} /></td>
-                    <td style={{ padding: 6 }}>{item.sopSays}</td>
-                    <td style={{ padding: 6 }}>{item.text}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        {notes.length > 0 && <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 8 }}>{notes.length} informational note{notes.length === 1 ? '' : 's'}, including paused names.</div>}
-      </section>
-
       {(doc?.baselineFlags || []).length > 0 && (
         <section style={{ marginBottom: 16, fontSize: 12 }}>
           <h2 style={{ fontSize: 15, marginBottom: 6 }}>Early-life baseline</h2>
@@ -223,99 +298,80 @@ export function MvaAdsBotView() {
         </section>
       )}
 
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-          <thead>
-            <tr>
-              {[
-                ['name', 'Ad set'], ['action', 'Action'],
-                ['cpl5', 'CPL 5D'], ['cpl3', 'CPL 3D'], ['cpl30', 'CPL 30D'],
-                ['leads5', 'Hyros leads 5D'], ['leads3', 'Hyros leads 3D'], ['meta', 'Meta leads 3D'], ['leads30', 'Hyros leads 30D'],
-                ['spend5', 'Spend 5D'], ['spend3', 'Spend 3D'], ['spend30', 'Spend 30D'],
-                ['cpm', 'CPM'], ['cpulc', 'Cost / unique click'], ['hyrosRevenue', 'Hyros revenue'],
-                ['velocity', 'Velocity'], ['ctrDecay', 'CTR decay'], ['hookRate', 'Hook rate'], ['state', 'State'],
-              ].map(([key, label]) => (
-                <th key={key} style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', cursor: 'pointer' }}
-                  onClick={() => setSort(current => ({ key, dir: current.key === key ? -current.dir : 1 }))}>{label}</th>
-              ))}
-              <th style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)' }}>First 12h</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map(row => (
-              <Fragment key={row.id}>
-                <tr onClick={() => setOpen(current => {
-                  const next = new Set(current);
-                  if (next.has(row.id)) next.delete(row.id); else next.add(row.id);
-                  return next;
-                })} style={{ cursor: 'pointer' }}>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>
-                    <div>{row.name}</div>
-                    <div style={{ color: 'var(--text-muted)' }}>{row.campaignName}{row.alreadyOff ? ' · already off' : ''}{row.leadMismatch ? ' · lead mismatch' : ''}</div>
-                  </td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} title={row.reason}><Chip action={row.action} /></td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.cpl)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)', fontWeight: 700 }}>{money(row.windows?.d3?.cpl)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.cpl)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d5?.hyrosLeads)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.hyrosLeads)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.metaLeads)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d30?.hyrosLeads)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.spend)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d3?.spend)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.spend)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.cpm)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.cpulc)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.hyrosRevenue)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.velocity == null ? '—' : `${money(row.velocity)}/h`}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.ctrDecay == null ? '—' : row.ctrDecay.toFixed(2)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{pct(row.hookRate)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.state || '—'}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}><MvaSparkline points={row.sparkline} /></td>
-                </tr>
-                {open.has(row.id) && (row.ads || []).map(ad => (
-                  <tr key={ad.id} style={{ background: 'rgba(255,255,255,0.02)' }}>
-                    <td style={{ padding: '6px 6px 6px 18px', borderBottom: '1px solid var(--border)' }}>
-                      {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}
-                      {ad.leadMismatch ? <div style={{ color: '#f59e0b' }}>Meta leads {num(ad.windows?.d3?.metaLeads)} vs Hyros leads {num(ad.windows?.d3?.hyrosLeads)} · revenue {money(ad.hyrosRevenue)}</div> : null}
-                    </td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} />
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.cpl)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpl)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.cpl)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d5?.hyrosLeads)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.hyrosLeads)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.metaLeads)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d30?.hyrosLeads)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.spend)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.spend)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.spend)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpm)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpulc)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.hyrosRevenue)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>—</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{ad.ctrDecay == null ? '—' : ad.ctrDecay.toFixed(2)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{pct(ad.hookRate)}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{ad.state || row.state || '—'}</td>
-                    <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}><MvaSparkline points={ad.sparkline} /></td>
-                  </tr>
+      {accountGroups.map(account => (
+        <section key={account.accountId || account.name} style={{ marginBottom: 24 }}>
+          <h2 style={{ fontSize: 17, marginBottom: 10, paddingBottom: 6, borderBottom: '2px solid var(--border)' }}>
+            {account.name}
+            <span style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 400, marginLeft: 8 }}>
+              {account.campaigns.length} campaign{account.campaigns.length === 1 ? '' : 's'} · {account.adsetCount} ad set{account.adsetCount === 1 ? '' : 's'}
+            </span>
+          </h2>
+          {account.campaigns.map(campaign => (
+            <section key={campaign.campaignId} style={{ marginBottom: 16, border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'baseline' }}>
+                <h3 style={{ fontSize: 15 }}>
+                  {campaign.states.length > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{campaign.states.join(', ')} · </span>}
+                  {campaign.campaignName}
+                </h3>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  {campaign.rows.length} ad set{campaign.rows.length === 1 ? '' : 's'}:{' '}
+                  {ACTIONS.filter(action => campaign.counts[action] > 0).map((action, index) => (
+                    <span key={action}>{index > 0 ? ', ' : ''}<Chip action={action} /> {campaign.counts[action]}</span>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: 12, margin: '4px 0 10px' }}>
+                {WINDOWS.map(([label, key]) => (
+                  <span key={key}>
+                    <span style={{ color: 'var(--text-muted)' }}>{label}</span> CPL <strong>{money(campaign.totals[key].cpl)}</strong>
+                    <span style={{ color: 'var(--text-muted)' }}>{' '}({money(campaign.totals[key].spend)} · {num(campaign.totals[key].hyrosLeads)} Hyros)</span>
+                  </span>
                 ))}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
-      </div>
+              </div>
+              <AdsetTable rows={campaign.rows} onSort={changeSort} open={open} onToggle={toggleRow} />
+            </section>
+          ))}
+        </section>
+      ))}
+      {visible.length === 0 && loaded && doc && doc.ready !== false && (
+        <div style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 16 }}>No ad sets match these filters.</div>
+      )}
+
 
       <section style={{ marginTop: 16, padding: 12, border: '1px solid var(--border)', borderRadius: 8 }}>
-        <h2 style={{ fontSize: 15, marginBottom: 8 }}>Overall CPL, all states</h2>
-        <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', fontSize: 13 }}>
-          {[['5D', 'd5'], ['3D', 'd3'], ['30D', 'd30']].map(([label, key]) => (
-            <div key={key}>
-              <div style={{ color: 'var(--text-muted)' }}>{label}</div>
-              <div style={{ fontSize: 18 }}>{money(doc?.overall?.[key]?.cpl)}</div>
-              <div>{money(doc?.overall?.[key]?.spend)} · {num(doc?.overall?.[key]?.hyrosLeads)} Hyros leads</div>
-            </div>
-          ))}
+        <h2 style={{ fontSize: 15, marginBottom: 4 }}>Cost per lead by state</h2>
+        <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>
+          CPL is spend-weighted: total spend divided by total Hyros leads in the window. All states combined is the last row.
+        </p>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th style={{ ...CELL, textAlign: 'left' }}>State</th>
+                {WINDOWS.map(([label]) => ['CPL', 'Spend', 'Hyros leads'].map(metric => (
+                  <th key={`${label}-${metric}`} style={{ ...CELL, textAlign: 'right', whiteSpace: 'nowrap' }}>{label} {metric}</th>
+                )))}
+              </tr>
+            </thead>
+            <tbody>
+              {[...byState.states, byState.all].map(item => {
+                const all = item.state === 'All states';
+                const cell = { ...CELL, textAlign: 'right', fontWeight: all ? 700 : 400 };
+                return (
+                  <tr key={item.state} style={all ? { background: 'var(--surface)' } : undefined}>
+                    <td style={{ ...CELL, fontWeight: all ? 700 : 600 }}>{item.state}</td>
+                    {WINDOWS.map(([, key]) => (
+                      <Fragment key={key}>
+                        <td style={{ ...cell, fontWeight: 700 }}>{money(item[key].cpl)}</td>
+                        <td style={cell}>{money(item[key].spend)}</td>
+                        <td style={cell}>{num(item[key].hyrosLeads)}</td>
+                      </Fragment>
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       </section>
 
