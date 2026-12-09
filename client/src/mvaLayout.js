@@ -136,10 +136,12 @@ export function stateTable(doc) {
       unattributed: server.unattributed || {},
       complete: server.complete !== false,
       unavailableAccounts: server.unavailableAccounts || [],
+      hyrosPartial: server.hyrosPartial === true,
+      hyrosPending: Number(server.hyrosPending) || 0,
     };
   }
   const live = stateTotals(doc?.adsets || []);
-  return { source: 'live', ...live, unattributed: {}, complete: true, unavailableAccounts: [] };
+  return { source: 'live', ...live, unattributed: {}, complete: true, unavailableAccounts: [], hyrosPartial: false, hyrosPending: 0 };
 }
 
 // All-status totals for one campaign (paused ad sets included), or null.

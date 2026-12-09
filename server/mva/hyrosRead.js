@@ -275,6 +275,13 @@ export async function advanceHyros({
       if (record?.accountId && accounts.includes(record.accountId)) moved.push(id);
     }
     cursor.unclassified = cursor.unclassified.filter(id => !moved.includes(id));
+    statuses['*'].pending = cursor.unclassified.length;
+    statuses['*'].status = cursor.unclassified.length || !cursor.listDone ? 'partial' : 'ready';
+  }
+  // The cycle cap can end the run before the unclassified queue is touched. Still report it,
+  // or the dashboard would call Hyros complete while those leads are missing.
+  if (cursor.unclassified.length && !statuses['*']) {
+    statuses['*'] = { status: 'pending', calls: 0, pending: cursor.unclassified.length };
   }
 
   for (const account of accounts) {

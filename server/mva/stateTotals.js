@@ -16,6 +16,17 @@ export function stateFromStage(lead) {
   return US.has(name) ? name : '';
 }
 
+// Hyros fills in over several refreshes (per-account and unclassified call budgets).
+// statuses is dashboard.hyros.byAccount: { <account or '*'>: { status, pending } }.
+// Leads whose clicks are not fetched yet are missing from the lead counts, so CPL is high.
+export function hyrosProgress(statuses) {
+  const rows = statuses && typeof statuses === 'object' ? Object.entries(statuses) : [];
+  if (!rows.length) return { known: false, partial: false, pending: 0, notReady: [] };
+  const notReady = rows.filter(([, row]) => row?.status !== 'ready' || (Number(row?.pending) || 0) > 0).map(([key]) => key);
+  const pending = rows.reduce((sum, [, row]) => sum + (Number(row?.pending) || 0), 0);
+  return { known: true, partial: notReady.length > 0, pending, notReady };
+}
+
 function cell(spend, attributed, unattributed) {
   const hyrosLeads = attributed + unattributed;
   return { spend, attributedLeads: attributed, unattributedLeads: unattributed, hyrosLeads, cpl: hyrosLeads > 0 ? spend / hyrosLeads : null };
@@ -43,7 +54,8 @@ function campaignFor(credit, index) {
 
 // totals: { campaigns: [{ id, name, accountId, spend: { d3, d5, d30 } }], adsets: [{ id, campaignId }], unavailable }
 // active: { campaigns, adsets, ads } from the active pull, used only to widen the index.
-export function computeStateTotals({ totals, active = {}, leads = [], windows, now = new Date() }) {
+export function computeStateTotals({ totals, active = {}, leads = [], windows, now = new Date(), hyros }) {
+  const progress = hyrosProgress(hyros);
   const index = buildCampaignIndex({
     campaigns: [...(active.campaigns || []), ...(totals?.campaigns || [])],
     adsets: [...(active.adsets || []), ...(totals?.adsets || [])],
@@ -125,7 +137,10 @@ export function computeStateTotals({ totals, active = {}, leads = [], windows, n
     generatedAt: now.toISOString(),
     source: 'Campaign-level Meta spend, all statuses; Hyros Rule L leads, paused and deleted ad sets included',
     windows: Object.fromEntries(TOTAL_KEYS.filter(key => windows?.[key]).map(key => [key, windows[key]])),
-    complete: !(totals?.unavailable || []).length,
+    complete: !(totals?.unavailable || []).length && !progress.partial,
+    hyrosPartial: progress.partial,
+    hyrosPending: progress.pending,
+    hyrosNotReady: progress.notReady,
     unavailableAccounts: (totals?.unavailable || []).map(item => item.account),
     states: rows,
     all: shape('All states', sum),

@@ -1,41 +1,80 @@
 import { Router } from 'express';
 import path from 'path';
-import { refreshRunning, runRefresh } from '../mva/refresh.js';
+import { refreshProgress, refreshRunning, runRefresh } from '../mva/refresh.js';
 import { facebookQuiet, startMvaSchedule as start } from '../mva/schedule.js';
 import { mvaRoot, readJson } from '../mva/store.js';
 
-const router = Router();
-const COOLDOWN_MS = 20 * 60 * 1000;
-let lastManual = 0;
+// Minimum gap between two manual starts. The scheduler is not limited by it.
+export const MANUAL_COOLDOWN_MS = 2 * 60 * 1000;
+
 let bound = null;
 
-router.get('/dashboard', (_req, res) => {
-  const doc = readJson(path.join(mvaRoot(), 'dashboard.json'), null);
-  res.set('Cache-Control', 'no-store');
-  res.json(doc || { ready: false });
-});
+// Dependencies are injectable so tests can drive the guards without Meta or Hyros.
+export function createMvaRouter({
+  run = () => runRefresh(),
+  isRunning = refreshRunning,
+  progress = refreshProgress,
+  now = () => Date.now(),
+  cooldownMs = MANUAL_COOLDOWN_MS,
+  root = () => mvaRoot(),
+  schedule = () => bound?.status() || null,
+} = {}) {
+  const router = Router();
+  let lastManual = 0;
 
-router.get('/audit', (_req, res) => {
-  res.set('Cache-Control', 'no-store');
-  res.json(readJson(path.join(mvaRoot(), 'audit.json'), { calls: [], accuracy: {} }));
-});
-
-router.get('/status', (_req, res) => {
-  res.set('Cache-Control', 'no-store');
-  res.json({
-    ...(readJson(path.join(mvaRoot(), 'status.json'), { ok: false })),
-    running: refreshRunning(),
-    schedule: bound?.status() || null,
+  router.get('/dashboard', (_req, res) => {
+    const doc = readJson(path.join(root(), 'dashboard.json'), null);
+    res.set('Cache-Control', 'no-store');
+    res.json(doc || { ready: false });
   });
-});
 
-router.post('/refresh', (_req, res) => {
-  if (refreshRunning()) return res.status(409).json({ ok: false, reason: 'already running' });
-  if (Date.now() - lastManual < COOLDOWN_MS) return res.status(429).json({ ok: false, reason: 'cooldown' });
-  lastManual = Date.now();
-  runRefresh().catch(error => console.error('[mva]', error.message));
-  res.status(202).json({ ok: true });
-});
+  router.get('/audit', (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.json(readJson(path.join(root(), 'audit.json'), { calls: [], accuracy: {} }));
+  });
+
+  // running / startedAt / finishedAt / lastError describe the latest run in this process,
+  // whoever started it (the scheduler or the Refresh data button).
+  router.get('/status', (_req, res) => {
+    const file = readJson(path.join(root(), 'status.json'), { ok: false });
+    const live = progress();
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      ...file,
+      running: Boolean(isRunning()),
+      startedAt: live.startedAt || null,
+      finishedAt: live.finishedAt || null,
+      lastError: live.lastError || (file.ok === false && file.error ? String(file.error) : null),
+      schedule: schedule(),
+    });
+  });
+
+  // Manual "Refresh data". Starts the same runRefresh the scheduler uses and returns at once;
+  // the client polls GET /status. One run at a time, and one manual start per cooldown.
+  router.post('/refresh', (_req, res) => {
+    if (isRunning()) {
+      const live = progress();
+      return res.status(409).json({ ok: false, reason: 'already running', running: true, startedAt: live.startedAt || null });
+    }
+    const wait = lastManual + cooldownMs - now();
+    if (lastManual && wait > 0) {
+      const retryAfterSeconds = Math.ceil(wait / 1000);
+      res.set('Retry-After', String(retryAfterSeconds));
+      return res.status(429).json({ ok: false, reason: 'cooldown', retryAfterSeconds });
+    }
+    lastManual = now();
+    // runRefresh sets its running flag before its first await, so the guard above holds
+    // for any request that arrives after this line.
+    let started;
+    try { started = Promise.resolve(run()); } catch (error) { started = Promise.reject(error); }
+    started
+      .then(result => { if (result && result.ok === false) console.error('[mva]', result.error || result.reason); })
+      .catch(error => console.error('[mva]', error.message));
+    res.status(202).json({ ok: true, running: true, startedAt: progress().startedAt || null });
+  });
+
+  return router;
+}
 
 export function startMvaSchedule() {
   try {
@@ -45,4 +84,4 @@ export function startMvaSchedule() {
   }
 }
 
-export default router;
+export default createMvaRouter();

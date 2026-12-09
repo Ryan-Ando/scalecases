@@ -57,7 +57,8 @@ export function freshnessTone(iso, now, lastError) {
 export function hyrosLine(dashboard) {
   const byAccount = dashboard?.hyros?.byAccount;
   if (!byAccount || typeof byAccount !== 'object') return '';
-  const rows = Object.entries(byAccount).filter(([key]) => key !== '*');
+  // The '*' row is leads Hyros has not tied to an account yet. They are missing from the counts too.
+  const rows = Object.entries(byAccount);
   if (!rows.length) return '';
   const pending = rows.reduce((sum, [, row]) => sum + (Number(row?.pending) || 0), 0);
   const complete = rows.every(([, row]) => row?.status === 'ready') && pending === 0;
