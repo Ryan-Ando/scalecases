@@ -135,7 +135,9 @@ test('the component places the button in the header and the client never touches
   assert.ok(view.indexOf('data-testid="refresh-data"') < view.indexOf('<FreshnessBanner'), 'button is above the banner');
   assert.ok(view.includes('`${BASE}/api/mva/refresh`'));
   assert.ok(view.includes("method: 'POST'"));
-  assert.equal((view.match(/method: 'POST'/g) || []).length, 1, 'the only POST is the refresh');
+  // Two POSTs: the main refresh and the separate All-states totals refresh. Nothing else writes.
+  assert.equal((view.match(/method: 'POST'/g) || []).length, 2, 'the only POSTs are the two refreshes');
+  assert.ok(view.includes('`${BASE}/api/mva/all-states/refresh`'));
   for (const phrase of ['/api/hyros', '/api/ghl', '/api/sheets', '/api/digest', '/api/facebook', 'sync-cpl', 'run-all', 'refresh-cpl']) {
     assert.equal(view.includes(phrase) || flow.includes(phrase), false, phrase);
   }

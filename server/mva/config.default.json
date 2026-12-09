@@ -45,9 +45,10 @@
   "mismatch": { "leadRatio": 1.5, "minSpend": 50 },
   "hyros": {
     "cycleCap": 360,
-    "listPages": 20,
-    "accountClicks": 100,
+    "listPages": 60,
+    "accountClicks": 150,
     "refetchYoungerThanDays": 2,
+    "recheckHours": 6,
     "lookbackDays": 44
   },
   "audit": { "confirmed": false },

@@ -22,45 +22,46 @@ function clicksFor(adId) {
   return { result: [{ date: '2026-12-06T18:00:00Z', trackedUrl: 'https://x.test/next-steps', parsedParameters: { h_ad_id: adId, fbc_id: 'set', fbclid: 'x' } }] };
 }
 
-test('each account stops at its click budget and the next run resumes without repeating a cached lead', async () => {
-  const busy = ['a', 'b', 'c'].map(id => lead(id, 'set'));
-  const seen = [];
+test('each account stops at its click budget and the next run fetches the rest without repeating a cached lead', async () => {
+  // 120 leads on act_busy: 3 batches of 50/50/20. A budget of 2 calls fetches 100.
+  const busy = Array.from({ length: 120 }, (_, i) => ({ ...lead(`l${i}@x.test`, 'set'), id: `H${i}` }));
+  const idsOf = path => (new URLSearchParams(path.split('?')[1]).get('leadIds') || '').split(',').map(v => v.replace(/"/g, ''));
+  const answer = ids => ({ result: ids.map(id => ({ ...clicksFor('ad').result[0], leadId: id })) });
   const client = {
     async get(path) {
-      seen.push(path.split('?')[0]);
       if (path.startsWith('leads?')) return { result: busy, nextPageId: '' };
-      const email = new URLSearchParams(path.split('?')[1]).get('email');
-      return clicksFor(email === 'c' ? 'other' : 'ad');
+      return answer(idsOf(path));
     },
   };
   const first = await advanceHyros({
-    client, accounts: ['act_busy', 'act_quiet'], index, cache: { leads: [], cursor: {} },
-    now: new Date('2026-12-07T20:00:00Z'), fromDate: '2026-10-24', toDate: '2026-12-07',
+    client, accounts: ['act_busy', 'act_quiet'], index, cache: { leads: [] },
+    now: new Date('2026-12-07T20:00:00Z'), fromDate: '2026-09-24', toDate: '2026-12-07',
     listBudget: 5, accountBudget: 2, cycleCap: 20,
   });
   assert.equal(first.statuses.act_busy.status, 'partial');
   assert.equal(first.statuses.act_busy.calls, 2);
-  assert.equal(first.cache.cursor.pending.act_busy.length, 1);
-  const fetched = new Set(first.cache.leads.filter(row => row.fetchedAt).map(row => row.id));
-  assert.equal(fetched.size, 2);
+  assert.equal(first.statuses.act_busy.pending, 20);
+  assert.equal(first.list.complete, true);
+  const fetched = new Set(first.cache.leads.filter(row => row.fetchedAt).flatMap(row => row.hyrosIds));
+  assert.equal(fetched.size, 100);
 
   const again = [];
   const second = await advanceHyros({
     client: {
       async get(path) {
-        again.push(path);
         if (path.startsWith('leads?')) return { result: busy, nextPageId: '' };
-        const email = new URLSearchParams(path.split('?')[1]).get('email');
-        assert.equal(fetched.has(email), false);
-        return clicksFor('ad');
+        const ids = idsOf(path);
+        again.push(...ids);
+        return answer(ids);
       },
     },
     accounts: ['act_busy', 'act_quiet'], index, cache: first.cache,
-    now: new Date('2026-12-07T20:00:00Z'), fromDate: '2026-10-24', toDate: '2026-12-07',
+    now: new Date('2026-12-07T20:00:00Z'), fromDate: '2026-09-24', toDate: '2026-12-07',
     listBudget: 5, accountBudget: 2, cycleCap: 20,
   });
   assert.equal(second.statuses.act_busy.status, 'ready');
-  assert.equal(again.some(path => path.includes('email=a') || path.includes('email=b')), false);
+  assert.equal(again.length, 20);
+  assert.equal(again.some(id => fetched.has(id)), false);
 });
 
 test('the busiest Meta account is fetched first', () => {

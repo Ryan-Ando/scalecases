@@ -126,10 +126,12 @@ test('the per-account budget, not the cycle cap, is what leaves the * bucket par
   let clicks = 0;
   const client = { async get(p) {
     if (p.startsWith('leads?')) {
-      return { result: [1, 2, 3, 4].map(n => ({ email: `u${n}@x.test`, creationDate: '2026-12-07T12:00:00Z' })), nextPageId: '' };
+      // 120 leads = 3 click batches of 50/50/20; a 2-call budget leaves 20 for the next run.
+      return { result: Array.from({ length: 120 }, (_, i) => ({ id: `U${i}`, email: `u${i}@x.test`, creationDate: '2026-12-07T12:00:00Z' })), nextPageId: '' };
     }
     clicks += 1;
-    return { result: [{ date: '2026-12-07', trackedUrl: 'https://x/next-steps' }], nextPageId: '' };
+    const ids = (new URLSearchParams(p.split('?')[1]).get('leadIds') || '').split(',').map(v => v.replace(/"/g, ''));
+    return { result: ids.map(leadId => ({ leadId, date: '2026-12-07', trackedUrl: 'https://x/next-steps' })), nextPageId: '' };
   } };
   let cache = { leads: [], cursor: {} };
   const seen = [];
@@ -142,8 +144,8 @@ test('the per-account budget, not the cycle cap, is what leaves the * bucket par
     seen.push([out.statuses['*']?.status, out.statuses['*']?.pending]);
   }
   assert.equal(seen[0][0], 'partial');
-  assert.ok(seen[0][1] > 0);
+  assert.equal(seen[0][1], 20);
   assert.ok([undefined, 'ready'].includes(seen[2][0]), 'a few refreshes drain the queue, so * is gone or ready');
   assert.ok(!seen[2][1]);
-  assert.ok(clicks >= 4);
+  assert.equal(clicks, 3);
 });

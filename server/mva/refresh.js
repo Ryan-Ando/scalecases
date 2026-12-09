@@ -3,7 +3,7 @@ import { applyAudit } from './audit.js';
 import { loadConfig } from './config.js';
 import { creativeKey, driveFolderUrl, extractState, matchCreatives } from './creatives.js';
 import { stampEarly, summarizeSeries } from './earlyLife.js';
-import { advanceHyros, buildIdIndex, createHyrosClient, HYROS_ACCOUNT_CLICKS, HYROS_CYCLE_CAP, HYROS_LIST_PAGES, orderBySpend } from './hyrosRead.js';
+import { advanceHyros, buildIdIndex, createHyrosClient, HYROS_ACCOUNT_CLICKS, HYROS_CYCLE_CAP, HYROS_LIST_PAGES, HYROS_RECHECK_HOURS, hyrosSummary, migrateCache, orderBySpend, UNCLASSIFIED } from './hyrosRead.js';
 import { creditsForWindow } from './leads.js';
 import { assembleDashboard } from './metrics.js';
 import { adAccounts, createMetaClient, publicError, pullMeta, pullTotals, readToken, selectAccounts } from './metaRead.js';
@@ -82,13 +82,17 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
     for (const item of meta.unavailable || []) totals.unavailable.push(item);
     const hyrosCfg = {
       cycleCap: HYROS_CYCLE_CAP, listPages: HYROS_LIST_PAGES, accountClicks: HYROS_ACCOUNT_CLICKS,
-      refetchYoungerThanDays: 2, lookbackDays: 44, ...(config.hyros || {}),
+      refetchYoungerThanDays: 2, recheckHours: HYROS_RECHECK_HOURS, lookbackDays: 44, ...(config.hyros || {}),
     };
+    // Floors, so an old config override cannot bring back the 20-page list (60 pages of 250 is
+    // room for 15,000 leads) or a cycle cap below the 360 the catch-up run needs.
+    hyrosCfg.listPages = Math.max(Number(hyrosCfg.listPages) || 0, HYROS_LIST_PAGES);
+    hyrosCfg.cycleCap = Math.max(Number(hyrosCfg.cycleCap) || 0, HYROS_CYCLE_CAP);
     const fromDate = addDays(isoDatePT(now), -hyrosCfg.lookbackDays);
     const toDate = isoDatePT(now);
     const leadPath = path.join(root, 'leads.json');
-    const hyrosCache = readJson(leadPath, { leads: [], cursor: {} });
-    const knownLeads = (hyrosCache.leads || []).filter(lead => lead.fetchedAt);
+    const hyrosCache = migrateCache(readJson(leadPath, { leads: [] }));
+    const knownLeads = hyrosCache.leads.filter(lead => lead.fetchedAt);
 
     const earlyPath = path.join(root, 'early.json');
     const earlyDoc = readJson(earlyPath, { series: {}, history: [] });
@@ -138,7 +142,9 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
     let hyrosError = null;
     let hyrosCalls = 0;
 
-    const publish = (leadRows, statuses) => {
+    let hyrosState = hyrosSummary({}, { ...(hyrosCache.list || {}), complete: false });
+    const publish = (leadRows, statuses, list) => {
+      hyrosState = hyrosSummary(statuses, list);
       const dashboard = assembleDashboard({
         config, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, leads: leadRows,
         revenueByAd: {}, early: series, earlyHistory: history, budgetHistory: recentBudgets,
@@ -147,11 +153,15 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       dashboard.unavailableAccounts = decision.notes;
       dashboard.stateTotals = computeStateTotals({ totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
       dashboard.accountCounts = meta.accountCounts || {};
-      dashboard.hyros = { byAccount: statuses };
+      dashboard.hyros = { byAccount: statuses, ...hyrosState };
+      // Leads not tied to an account yet ('*') may belong to any row, so a row is only
+      // ready when its account and '*' are both ready.
+      const starReady = !statuses[UNCLASSIFIED] || statuses[UNCLASSIFIED].status === 'ready';
       for (const row of dashboard.adsets) {
         const accountId = accountOfCampaign.get(row.campaignId) || '';
         row.accountId = accountId;
-        row.hyrosStatus = statuses[accountId]?.status || 'pending';
+        const own = statuses[accountId]?.status || 'pending';
+        row.hyrosStatus = own === 'ready' && !(starReady && hyrosState.listComplete) ? 'partial' : own;
       }
       const readyRows = dashboard.adsets.filter(row => row.hyrosStatus === 'ready');
       if (readyRows.length) {
@@ -162,8 +172,8 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       return dashboard;
     };
 
-    const pending = Object.fromEntries(accountIds.map(id => [id, { status: 'pending', calls: 0, pending: 0 }]));
-    let dashboard = publish(knownLeads, pending);
+    const pending = Object.fromEntries([...accountIds, UNCLASSIFIED].map(id => [id, { status: 'pending', calls: 0, pending: 0 }]));
+    let dashboard = publish(knownLeads, pending, { ...(hyrosCache.list || {}), complete: false });
     console.log(`[mva] meta published: ${dashboard.adsets.length} ad sets; Hyros pending`);
 
     try {
@@ -173,17 +183,17 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
         client: hy, accounts: ordered, index: buildIdIndex(meta.ads, [...meta.adsets, ...totals.adsets], [...meta.campaigns, ...totals.campaigns]),
         cache: hyrosCache, now, fromDate, toDate,
         listBudget: hyrosCfg.listPages, accountBudget: hyrosCfg.accountClicks, cycleCap: hyrosCfg.cycleCap,
-        refetchDays: hyrosCfg.refetchYoungerThanDays,
+        refetchDays: hyrosCfg.refetchYoungerThanDays, recheckHours: hyrosCfg.recheckHours,
         onProgress: (next) => {
           writeJson(leadPath, next.cache);
-          dashboard = publish(next.cache.leads.filter(lead => lead.fetchedAt), next.statuses);
+          dashboard = publish(next.cache.leads.filter(lead => lead.fetchedAt), next.statuses, next.list);
         },
       });
       hyrosCalls = result.calls;
       writeJson(leadPath, result.cache);
-      dashboard = publish(result.cache.leads.filter(lead => lead.fetchedAt), result.statuses);
-      const summary = ordered.map(id => `${id}=${result.statuses[id]?.status || 'pending'}:${result.statuses[id]?.calls || 0}`).join(' ');
-      console.log(`[mva] hyros calls=${result.calls} ${summary}`);
+      dashboard = publish(result.cache.leads.filter(lead => lead.fetchedAt), result.statuses, result.list);
+      const summary = [...ordered, UNCLASSIFIED].map(id => `${id}=${result.statuses[id]?.status || 'pending'}:${result.statuses[id]?.calls || 0}/${result.statuses[id]?.pending || 0}`).join(' ');
+      console.log(`[mva] hyros calls=${result.calls} list=${result.list.complete ? 'complete' : 'incomplete'}:${result.list.pages}p/${result.list.listed} ${summary}${result.list.error ? ` listError=${result.list.error}` : ''}${result.list.clickError ? ` clickError=${result.list.clickError}` : ''}`);
     } catch (error) {
       hyrosError = publicError(error.message);
       console.error(`[mva] hyros partial: ${hyrosError}`);
@@ -193,6 +203,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
     const status = {
       ok: true, at: now.toISOString(), calls: { meta: client.calls ? client.calls() : meta.calls, hyros: hyrosCalls },
       adsets: dashboard.adsets.length, unavailable: decision.notes, hyrosError, error: null,
+      hyros: hyrosState,
     };
     writeJson(statusPath, status);
     progress.lastError = null;
