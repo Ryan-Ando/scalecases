@@ -1,3 +1,5 @@
+import { hyrosState } from './mvaHyros.js';
+
 const TZ = 'America/Los_Angeles';
 const AMBER_MS = (2 * 60 + 15) * 60 * 1000;
 const RED_MS = 4 * 60 * 60 * 1000;
@@ -60,11 +62,12 @@ export function hyrosLine(dashboard) {
   // The '*' row is leads Hyros has not tied to an account yet. They are missing from the counts too.
   const rows = Object.entries(byAccount);
   if (!rows.length) return '';
-  const pending = rows.reduce((sum, [, row]) => sum + (Number(row?.pending) || 0), 0);
-  const complete = rows.every(([, row]) => row?.status === 'ready') && pending === 0;
-  if (complete) return 'Hyros complete';
-  const noun = pending === 1 ? 'lead' : 'leads';
-  return `Hyros partial, ${pending} ${noun} pending`;
+  const state = hyrosState(dashboard);
+  const through = state.leadsThrough ? ` · leads through ${formatPt(state.leadsThrough)}` : '';
+  if (!state.partial) return `Hyros complete${through}`;
+  const noun = state.pending === 1 ? 'lead' : 'leads';
+  const list = state.listComplete === false ? ', lead list incomplete' : '';
+  return `Hyros partial, ${state.pending} ${noun} pending${list}${through}`;
 }
 
 export function accountLine(dashboard) {

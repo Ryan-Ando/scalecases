@@ -1,8 +1,10 @@
 import { Component, Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import MvaSparkline from './mvaSparkline.jsx';
 import { describeFreshness, formatPt, pulledAt, relativeAge } from './mvaFreshness.js';
+import { actionLabel, hyrosState, leadsThroughText, partialNote, rowPartial } from './mvaHyros.js';
 import { campaignAllStatus, groupByAccountCampaign, stateTable } from './mvaLayout.js';
 import { IDLE, refreshView, runRefreshFlow, updatedLine } from './mvaRefresh.js';
+import { allStatesButton, allStatesRow, allStatesUpdated } from './mvaAllStates.js';
 
 import { WithFeedbackMenu } from './AdFeedbackMenu.jsx';
 
@@ -34,9 +36,25 @@ class Boundary extends Component {
   }
 }
 
-function Chip({ action }) {
+function Chip({ action, provisional = false }) {
   const color = action === 'Kill' ? '#fb9292' : action === 'Watch' ? '#f59e0b' : action === 'Scale' ? '#82d9a2' : '#a3afc0';
-  return <strong style={{ color }}>{action}</strong>;
+  const label = actionLabel(action, provisional);
+  if (label === action) return <strong style={{ color }}>{action}</strong>;
+  return (
+    <strong style={{ color, opacity: 0.75 }} title="Hyros leads are still loading, so this Kill may change after the next refresh.">
+      {label}
+    </strong>
+  );
+}
+
+const AMBER_NOTE = { color: '#f59e0b', border: '1px solid #f59e0b', borderRadius: 8, padding: '6px 10px', fontSize: 12, marginBottom: 8 };
+const AMBER_TAG = { color: '#f59e0b', fontSize: 12, fontWeight: 400, marginLeft: 8 };
+
+// Same amber treatment as the state table, for the campaign and ad set tables.
+export function HyrosPartialNote({ state, testId = 'hyros-loading-tables' }) {
+  const text = partialNote(state);
+  if (!text) return null;
+  return <p data-testid={testId} style={AMBER_NOTE}>{text}</p>;
 }
 
 const TONE = {
@@ -86,7 +104,7 @@ function AdsetTableHead({ onSort }) {
 }
 
 // One campaign's ad set table. Same columns and row order as the old flat list.
-export function AdsetTable({ rows, open, onToggle, onSort }) {
+export function AdsetTable({ rows, open, onToggle, onSort, hyros = null }) {
   return (
     <div style={{ overflowX: 'auto' }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
@@ -97,9 +115,9 @@ export function AdsetTable({ rows, open, onToggle, onSort }) {
               <tr onClick={() => onToggle(row.id)} style={{ cursor: 'pointer' }}>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>
                   <WithFeedbackMenu row={row}><div>{row.name}</div></WithFeedbackMenu>
-                  <div style={{ color: 'var(--text-muted)' }}>{row.campaignName}{row.alreadyOff ? ' · already off' : ''}{row.leadMismatch ? ' · lead mismatch' : ''}</div>
+                  <div style={{ color: 'var(--text-muted)' }}>{row.campaignName}{row.alreadyOff ? ' · already off' : ''}{row.leadMismatch ? ' · lead mismatch' : ''}{rowPartial(row, hyros) ? <span style={{ color: '#f59e0b' }}> · Hyros partial</span> : null}</div>
                 </td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} title={row.reason}><Chip action={row.action} /></td>
+                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} title={row.reason}><Chip action={row.action} provisional={rowPartial(row, hyros)} /></td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.cpl)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)', fontWeight: 700 }}>{money(row.windows?.d3?.cpl)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.cpl)}</td>
@@ -170,6 +188,10 @@ export function MvaAdsBotView() {
   const [sort, setSort] = useState({ key: 'action', dir: 1 });
   const [flow, setFlow] = useState(IDLE);
   const flowActive = useRef(false);
+  // The bottom All-states row: its own payload, refresh flow and lock, separate from the above.
+  const [totalsDoc, setTotalsDoc] = useState(null);
+  const [totalsFlow, setTotalsFlow] = useState(IDLE);
+  const totalsActive = useRef(false);
 
   async function load() {
     try {
@@ -186,6 +208,34 @@ export function MvaAdsBotView() {
       setError(err.message || 'The dashboard could not be loaded.');
     } finally {
       setLoaded(true);
+    }
+  }
+
+  async function loadTotals() {
+    try {
+      const response = await fetch(`${BASE}/api/mva/all-states`, { cache: 'no-store' });
+      if (response.ok) setTotalsDoc(await response.json());
+    } catch { /* the row keeps what it showed */ }
+  }
+
+  // "Refresh totals": POST /api/mva/all-states/refresh, poll GET /api/mva/all-states until it
+  // stops, then re-read only that row. Never touches the main refresh or the dashboard.
+  async function refreshTotals(follow = false) {
+    if (totalsActive.current) return;
+    totalsActive.current = true;
+    try {
+      await runRefreshFlow({
+        follow,
+        post: () => fetch(`${BASE}/api/mva/all-states/refresh`, { method: 'POST' }),
+        getStatus: () => fetch(`${BASE}/api/mva/all-states`, { cache: 'no-store' }).then(response => {
+          if (!response.ok) throw new Error(`status ${response.status}`);
+          return response.json();
+        }),
+        reload: loadTotals,
+        onChange: setTotalsFlow,
+      });
+    } finally {
+      totalsActive.current = false;
     }
   }
 
@@ -212,7 +262,8 @@ export function MvaAdsBotView() {
 
   useEffect(() => {
     load();
-    const timer = setInterval(load, 180000);
+    loadTotals();
+    const timer = setInterval(() => { load(); loadTotals(); }, 180000);
     const clock = setInterval(() => setNow(new Date()), 60000);
     return () => {
       clearInterval(timer);
@@ -224,6 +275,10 @@ export function MvaAdsBotView() {
   useEffect(() => {
     if (status?.running && !flowActive.current) refreshNow(true);
   }, [status?.running]);
+
+  useEffect(() => {
+    if (totalsDoc?.running && !totalsActive.current) refreshTotals(true);
+  }, [totalsDoc?.running]);
 
   const adsets = useMemo(() => doc?.adsets || [], [doc]);
   const states = useMemo(() => [...new Set(adsets.map(row => row.state).filter(Boolean))].sort(), [adsets]);
@@ -272,8 +327,13 @@ export function MvaAdsBotView() {
 
   const accountGroups = useMemo(() => groupByAccountCampaign(visible), [visible]);
   const byState = useMemo(() => stateTable(doc), [doc]);
+  const hyros = useMemo(() => hyrosState(doc), [doc]);
+  const leadsThrough = leadsThroughText(hyros, formatPt);
   const refresh = refreshView({ flow, status });
   const updated = updatedLine(pulledAt(status, doc), now, { formatPt, relativeAge });
+  const allRow = allStatesRow(totalsDoc);
+  const totalsButton = allStatesButton({ flow: totalsFlow, payload: totalsDoc });
+  const totalsUpdated = allStatesUpdated(totalsDoc, now, { formatPt, relativeAge });
 
   const toggleRow = (id) => setOpen(current => {
     const next = new Set(current);
@@ -309,6 +369,7 @@ export function MvaAdsBotView() {
           </button>
           <style>{'@keyframes mva-spin { to { transform: rotate(360deg); } }'}</style>
           {updated && <div style={{ color: 'var(--text-muted)' }}>{updated}</div>}
+          {leadsThrough && <div data-testid="leads-through" style={{ color: hyros.partial ? '#f59e0b' : 'var(--text-muted)' }}>{leadsThrough}{hyros.partial ? ' · Hyros partial' : ''}</div>}
           {refresh.message && (
             <div role={refresh.tone === 'error' ? 'alert' : 'status'} style={{ maxWidth: 320, textAlign: 'right', color: refresh.tone === 'error' ? '#fb9292' : (refresh.tone === 'warn' ? '#f59e0b' : 'var(--text-muted)') }}>
               {refresh.message}
@@ -357,6 +418,7 @@ export function MvaAdsBotView() {
         </section>
       )}
 
+      {accountGroups.length > 0 && <HyrosPartialNote state={hyros} />}
       {accountGroups.map(account => (
         <section key={account.accountId || account.name} style={{ marginBottom: 24 }}>
           <h2 style={{ fontSize: 17, marginBottom: 10, paddingBottom: 6, borderBottom: '2px solid var(--border)' }}>
@@ -364,6 +426,7 @@ export function MvaAdsBotView() {
             <span style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 400, marginLeft: 8 }}>
               Live ad sets · {account.campaigns.length} campaign{account.campaigns.length === 1 ? '' : 's'} · {account.adsetCount} live ad set{account.adsetCount === 1 ? '' : 's'}
             </span>
+            {hyros.partial && <span style={AMBER_TAG}>Hyros partial</span>}
           </h2>
           {account.campaigns.map(campaign => (
             <section key={campaign.campaignId} style={{ marginBottom: 16, border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
@@ -375,7 +438,7 @@ export function MvaAdsBotView() {
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   {campaign.rows.length} live ad set{campaign.rows.length === 1 ? '' : 's'}:{' '}
                   {ACTIONS.filter(action => campaign.counts[action] > 0).map((action, index) => (
-                    <span key={action}>{index > 0 ? ', ' : ''}<Chip action={action} /> {campaign.counts[action]}</span>
+                    <span key={action}>{index > 0 ? ', ' : ''}<Chip action={action} provisional={hyros.partial} /> {campaign.counts[action]}</span>
                   ))}
                 </div>
               </div>
@@ -387,6 +450,7 @@ export function MvaAdsBotView() {
                     <span style={{ color: 'var(--text-muted)' }}>{' '}({money(campaign.totals[key].spend)} · {num(campaign.totals[key].hyrosLeads)} Hyros)</span>
                   </span>
                 ))}
+                {hyros.partial && <span style={{ color: '#f59e0b' }}>Hyros partial: leads low, CPL high</span>}
               </div>
               {(() => {
                 const whole = campaignAllStatus(doc, campaign.campaignId);
@@ -403,7 +467,7 @@ export function MvaAdsBotView() {
                   </div>
                 );
               })()}
-              <AdsetTable rows={campaign.rows} onSort={changeSort} open={open} onToggle={toggleRow} />
+              <AdsetTable rows={campaign.rows} onSort={changeSort} open={open} onToggle={toggleRow} hyros={hyros} />
             </section>
           ))}
         </section>
@@ -417,7 +481,7 @@ export function MvaAdsBotView() {
         <h2 style={{ fontSize: 15, marginBottom: 4 }}>Cost per lead by state</h2>
         <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>
           {byState.source === 'all'
-            ? 'Whole-account totals: campaign-level spend for every campaign and ad set, paused ones included, divided by all Hyros leads in the window. Leads that cannot be tied to a campaign count in their Hyros state and are shown as unattr. All states combined is the last row.'
+            ? 'Whole-account totals: campaign-level spend for every campaign and ad set, paused ones included, divided by all Hyros leads in the window. Leads that cannot be tied to a campaign count in their Hyros state and are shown as unattr. The All-states row at the bottom has its own Refresh totals button and is not summed from these rows.'
             : 'Live ad sets only: this snapshot has no campaign-level totals yet, so paused ad sets are missing from these sums.'}
         </p>
         {byState.unavailableAccounts.length > 0 && (
@@ -425,7 +489,8 @@ export function MvaAdsBotView() {
             Missing accounts: {byState.unavailableAccounts.join(', ')}. Totals are low.
           </p>
         )}
-        {byState.hyrosPartial && (
+        {leadsThrough && <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>{leadsThrough}.</p>}
+        {(byState.hyrosPartial || hyros.partial) && (
           <p data-testid="hyros-loading" style={{ color: '#f59e0b', border: '1px solid #f59e0b', borderRadius: 8, padding: '6px 10px', fontSize: 12, marginBottom: 8 }}>
             Hyros leads still loading{byState.hyrosPending > 0 ? ` (${num(byState.hyrosPending)} lead${byState.hyrosPending === 1 ? '' : 's'} pending)` : ''}. Hyros lead counts are low and CPL is too high until it finishes. It fills in over the next refreshes.
           </p>
@@ -441,7 +506,7 @@ export function MvaAdsBotView() {
               </tr>
             </thead>
             <tbody>
-              {[...byState.states, byState.all].map(item => {
+              {byState.states.map(item => {
                 const all = item.state === 'All states';
                 const cell = { ...CELL, textAlign: 'right', fontWeight: all ? 700 : 400 };
                 return (
@@ -460,6 +525,52 @@ export function MvaAdsBotView() {
                   </tr>
                 );
               })}
+            </tbody>
+            <tbody data-testid="all-states-totals">
+              <tr>
+                <td colSpan={1 + WINDOWS.length * 3} style={{ ...CELL, paddingTop: 14, borderTop: '2px solid var(--border)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      data-testid="refresh-totals"
+                      onClick={() => refreshTotals(false)}
+                      disabled={totalsButton.disabled}
+                      aria-busy={totalsButton.busy}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 6,
+                        border: '1px solid #3b82f6', background: totalsButton.busy ? 'transparent' : '#2563eb', color: totalsButton.busy ? 'var(--text-muted)' : '#fff',
+                        fontSize: 12, fontWeight: 600, cursor: totalsButton.disabled ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {totalsButton.busy && <span aria-hidden="true" style={{ width: 10, height: 10, border: '2px solid var(--border)', borderTopColor: '#3b82f6', borderRadius: '50%', display: 'inline-block', animation: 'mva-spin 0.8s linear infinite' }} />}
+                      {totalsButton.label}
+                    </button>
+                    <span data-testid="totals-updated" style={{ color: 'var(--text-muted)' }}>{totalsUpdated}</span>
+                    <span style={{ color: 'var(--text-muted)' }}>· All-states totals come from their own refresh (all-status Meta spend, every Hyros lead), not the main Refresh data.</span>
+                  </div>
+                  {totalsButton.message && (
+                    <div style={{ marginTop: 4, color: totalsButton.tone === 'error' ? '#ef4444' : (totalsButton.tone === 'warn' ? '#f59e0b' : 'var(--text-muted)') }}>{totalsButton.message}</div>
+                  )}
+                  {allRow.partial && (
+                    <div style={{ marginTop: 4, color: '#f59e0b' }}>
+                      Totals are partial{allRow.pending > 0 ? ` (${num(allRow.pending)} Hyros lead${allRow.pending === 1 ? '' : 's'} pending)` : ''}{allRow.unavailableAccounts.length ? `; missing accounts: ${allRow.unavailableAccounts.join(', ')}` : ''}. Press Refresh totals again to finish.
+                    </div>
+                  )}
+                </td>
+              </tr>
+              <tr style={{ background: 'var(--surface)' }}>
+                <td style={{ ...CELL, fontWeight: 700 }}>All states <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(separate refresh)</span></td>
+                {WINDOWS.map(([, key]) => (
+                  <Fragment key={key}>
+                    <td style={{ ...CELL, textAlign: 'right', fontWeight: 700 }}>{allRow.refreshed ? money(allRow.row[key].cpl) : '—'}</td>
+                    <td style={{ ...CELL, textAlign: 'right', fontWeight: 700 }}>{allRow.refreshed ? money(allRow.row[key].spend) : '—'}</td>
+                    <td style={{ ...CELL, textAlign: 'right', fontWeight: 700 }}>
+                      {allRow.refreshed ? num(allRow.row[key].hyrosLeads) : '—'}
+                      {allRow.refreshed && allRow.row[key].unattributedLeads > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> (incl. {num(allRow.row[key].unattributedLeads)} unattr.)</span>}
+                    </td>
+                  </Fragment>
+                ))}
+              </tr>
             </tbody>
           </table>
         </div>

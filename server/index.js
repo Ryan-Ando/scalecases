@@ -44,6 +44,7 @@ if (isLaw) {
   app.use('/api/drive', drive.default);
   app.use('/api/mva', mva.default);
   app.use('/api/mva/feedback', (await import('./mva/feedback.js')).default);   // Levi's per-ad notes (append-only)
+  app.use('/api/mva/all-states', (await import('./mva/allStatesTotals.js')).default);   // bottom All-states row, its own refresh
   startSchedules = () => {
     sheets.startSpendSchedule();
     digest.startCampaignCplSchedule();
