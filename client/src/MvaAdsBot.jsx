@@ -4,6 +4,8 @@ import { describeFreshness, formatPt, pulledAt, relativeAge } from './mvaFreshne
 import { campaignAllStatus, groupByAccountCampaign, stateTable } from './mvaLayout.js';
 import { IDLE, refreshView, runRefreshFlow, updatedLine } from './mvaRefresh.js';
 
+import { WithFeedbackMenu } from './AdFeedbackMenu.jsx';
+
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
 const ACTIONS = ['Kill', 'Watch', 'Scale', 'Keep'];
@@ -94,7 +96,7 @@ export function AdsetTable({ rows, open, onToggle, onSort }) {
             <Fragment key={row.id}>
               <tr onClick={() => onToggle(row.id)} style={{ cursor: 'pointer' }}>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>
-                  <div>{row.name}</div>
+                  <WithFeedbackMenu row={row}><div>{row.name}</div></WithFeedbackMenu>
                   <div style={{ color: 'var(--text-muted)' }}>{row.campaignName}{row.alreadyOff ? ' · already off' : ''}{row.leadMismatch ? ' · lead mismatch' : ''}</div>
                 </td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} title={row.reason}><Chip action={row.action} /></td>
@@ -120,7 +122,9 @@ export function AdsetTable({ rows, open, onToggle, onSort }) {
               {open.has(row.id) && (row.ads || []).map(ad => (
                 <tr key={ad.id} style={{ background: 'rgba(255,255,255,0.02)' }}>
                   <td style={{ padding: '6px 6px 6px 18px', borderBottom: '1px solid var(--border)' }}>
-                    {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}
+                    <WithFeedbackMenu row={row} ad={ad}>
+                      {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}
+                    </WithFeedbackMenu>
                     {ad.leadMismatch ? <div style={{ color: '#f59e0b' }}>Meta leads {num(ad.windows?.d3?.metaLeads)} vs Hyros leads {num(ad.windows?.d3?.hyrosLeads)} · revenue {money(ad.hyrosRevenue)}</div> : null}
                   </td>
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} />

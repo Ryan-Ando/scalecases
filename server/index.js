@@ -43,6 +43,7 @@ if (isLaw) {
   app.use('/api/admanage', admanage.default);
   app.use('/api/drive', drive.default);
   app.use('/api/mva', mva.default);
+  app.use('/api/mva/feedback', (await import('./mva/feedback.js')).default);   // Levi's per-ad notes (append-only)
   startSchedules = () => {
     sheets.startSpendSchedule();
     digest.startCampaignCplSchedule();
