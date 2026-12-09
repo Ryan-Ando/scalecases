@@ -89,3 +89,17 @@ test('an older payload without stateTotals falls back to live rows and says so',
   assert.equal(table.source, 'live');
   assert.equal(table.all.d3.spend, 2300);
 });
+
+test('the state table carries the Hyros-loading flag from the server totals', async () => {
+  const { stateTable } = await import('./mvaLayout.js');
+  const base = { states: [], all: { state: 'All states' }, campaigns: {} };
+  const partial = stateTable({ stateTotals: { ...base, complete: false, hyrosPartial: true, hyrosPending: 314 } });
+  assert.equal(partial.hyrosPartial, true);
+  assert.equal(partial.hyrosPending, 314);
+  assert.equal(partial.complete, false);
+  assert.deepEqual(partial.unavailableAccounts, [], 'incomplete because of Hyros, not a missing account');
+  const done = stateTable({ stateTotals: { ...base, complete: true, hyrosPartial: false, hyrosPending: 0 } });
+  assert.equal(done.hyrosPartial, false);
+  assert.equal(stateTable({ stateTotals: base }).hyrosPartial, false, 'an older payload has no flag');
+  assert.equal(stateTable({ adsets: [] }).hyrosPartial, false);
+});

@@ -1,7 +1,8 @@
-import { Component, Fragment, useEffect, useMemo, useState } from 'react';
+import { Component, Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import MvaSparkline from './mvaSparkline.jsx';
-import { describeFreshness } from './mvaFreshness.js';
+import { describeFreshness, formatPt, pulledAt, relativeAge } from './mvaFreshness.js';
 import { campaignAllStatus, groupByAccountCampaign, stateTable } from './mvaLayout.js';
+import { IDLE, refreshView, runRefreshFlow, updatedLine } from './mvaRefresh.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
@@ -163,6 +164,8 @@ export function MvaAdsBotView() {
   const [actions, setActions] = useState(() => new Set(ACTIONS));
   const [open, setOpen] = useState(() => new Set());
   const [sort, setSort] = useState({ key: 'action', dir: 1 });
+  const [flow, setFlow] = useState(IDLE);
+  const flowActive = useRef(false);
 
   async function load() {
     try {
@@ -182,6 +185,27 @@ export function MvaAdsBotView() {
     }
   }
 
+  // Starts the server refresh (or, with follow, only waits for one that is already running),
+  // polls /api/mva/status, then reloads the dashboard.
+  async function refreshNow(follow = false) {
+    if (flowActive.current) return;
+    flowActive.current = true;
+    try {
+      await runRefreshFlow({
+        follow,
+        post: () => fetch(`${BASE}/api/mva/refresh`, { method: 'POST' }),
+        getStatus: () => fetch(`${BASE}/api/mva/status`, { cache: 'no-store' }).then(response => {
+          if (!response.ok) throw new Error(`status ${response.status}`);
+          return response.json();
+        }),
+        reload: load,
+        onChange: setFlow,
+      });
+    } finally {
+      flowActive.current = false;
+    }
+  }
+
   useEffect(() => {
     load();
     const timer = setInterval(load, 180000);
@@ -191,6 +215,11 @@ export function MvaAdsBotView() {
       clearInterval(clock);
     };
   }, []);
+
+  // A run started by the scheduler (or another browser) also disables the button until it ends.
+  useEffect(() => {
+    if (status?.running && !flowActive.current) refreshNow(true);
+  }, [status?.running]);
 
   const adsets = useMemo(() => doc?.adsets || [], [doc]);
   const states = useMemo(() => [...new Set(adsets.map(row => row.state).filter(Boolean))].sort(), [adsets]);
@@ -239,6 +268,8 @@ export function MvaAdsBotView() {
 
   const accountGroups = useMemo(() => groupByAccountCampaign(visible), [visible]);
   const byState = useMemo(() => stateTable(doc), [doc]);
+  const refresh = refreshView({ flow, status });
+  const updated = updatedLine(pulledAt(status, doc), now, { formatPt, relativeAge });
 
   const toggleRow = (id) => setOpen(current => {
     const next = new Set(current);
@@ -249,12 +280,36 @@ export function MvaAdsBotView() {
 
   return (
     <div style={{ padding: 20, minWidth: 0 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'baseline', marginBottom: 12 }}>
-        <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 12 }}>
+        <div style={{ flex: '1 1 320px', minWidth: 0 }}>
           <h1 style={{ fontSize: 20, marginBottom: 4 }}>Mva Ads Bot</h1>
           <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
             Read only. The action uses the 3-day window. 5-day and 30-day numbers are context. Hyros leads are the cost-per-lead count.
           </div>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, fontSize: 12 }}>
+          <button
+            type="button"
+            data-testid="refresh-data"
+            onClick={() => refreshNow(false)}
+            disabled={refresh.disabled}
+            aria-busy={refresh.busy}
+            style={{
+              display: 'inline-flex', alignItems: 'center', gap: 8, padding: '9px 16px', borderRadius: 8,
+              border: '1px solid #3b82f6', background: refresh.busy ? 'transparent' : '#2563eb', color: refresh.busy ? 'var(--text-muted)' : '#fff',
+              fontSize: 14, fontWeight: 600, cursor: refresh.disabled ? 'not-allowed' : 'pointer', opacity: refresh.disabled ? 0.8 : 1,
+            }}
+          >
+            {refresh.busy && <span className="mva-spin" aria-hidden="true" style={{ width: 12, height: 12, border: '2px solid var(--border)', borderTopColor: '#3b82f6', borderRadius: '50%', display: 'inline-block', animation: 'mva-spin 0.8s linear infinite' }} />}
+            {refresh.label}
+          </button>
+          <style>{'@keyframes mva-spin { to { transform: rotate(360deg); } }'}</style>
+          {updated && <div style={{ color: 'var(--text-muted)' }}>{updated}</div>}
+          {refresh.message && (
+            <div role={refresh.tone === 'error' ? 'alert' : 'status'} style={{ maxWidth: 320, textAlign: 'right', color: refresh.tone === 'error' ? '#fb9292' : (refresh.tone === 'warn' ? '#f59e0b' : 'var(--text-muted)') }}>
+              {refresh.message}
+            </div>
+          )}
         </div>
       </div>
       {loaded && <FreshnessBanner status={status} dashboard={doc} now={now} />}
@@ -361,9 +416,14 @@ export function MvaAdsBotView() {
             ? 'Whole-account totals: campaign-level spend for every campaign and ad set, paused ones included, divided by all Hyros leads in the window. Leads that cannot be tied to a campaign count in their Hyros state and are shown as unattr. All states combined is the last row.'
             : 'Live ad sets only: this snapshot has no campaign-level totals yet, so paused ad sets are missing from these sums.'}
         </p>
-        {!byState.complete && (
+        {byState.unavailableAccounts.length > 0 && (
           <p style={{ color: '#f59e0b', fontSize: 12, marginBottom: 8 }}>
             Missing accounts: {byState.unavailableAccounts.join(', ')}. Totals are low.
+          </p>
+        )}
+        {byState.hyrosPartial && (
+          <p data-testid="hyros-loading" style={{ color: '#f59e0b', border: '1px solid #f59e0b', borderRadius: 8, padding: '6px 10px', fontSize: 12, marginBottom: 8 }}>
+            Hyros leads still loading{byState.hyrosPending > 0 ? ` (${num(byState.hyrosPending)} lead${byState.hyrosPending === 1 ? '' : 's'} pending)` : ''}. Hyros lead counts are low and CPL is too high until it finishes. It fills in over the next refreshes.
           </p>
         )}
         <div style={{ overflowX: 'auto' }}>

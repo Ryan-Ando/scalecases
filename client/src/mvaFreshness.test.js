@@ -77,3 +77,16 @@ test('nothing pulled yet is an empty banner and does not invent a next slot', ()
   assert.equal(view.headline, 'No data pulled yet');
   assert.equal(view.lines.length, 0);
 });
+
+test('the unclassified * bucket counts toward the Hyros pending line', () => {
+  const view = describeFreshness({
+    status: { ok: true, schedule: { lastSuccessAt: '2026-12-08T00:37:00Z' } },
+    dashboard: dashboard({ hyros: { byAccount: {
+      act_1125965718442560: { status: 'ready', pending: 0 },
+      act_758516163121709: { status: 'ready', pending: 0 },
+      '*': { status: 'partial', pending: 314 },
+    } } }),
+    now: NOW,
+  });
+  assert.ok(view.lines.includes('Hyros partial, 314 leads pending'));
+});

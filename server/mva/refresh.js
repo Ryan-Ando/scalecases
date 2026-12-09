@@ -12,6 +12,8 @@ import { mvaRoot, pruneOlderThan, readJson, writeJson } from './store.js';
 import { addDays, allWindows, isoDatePT } from './time.js';
 
 let running = false;
+// In-memory run state, shared by the scheduler and the manual button because both go through runRefresh.
+const progress = { startedAt: null, finishedAt: null, lastError: null };
 
 function velocityFrom(snapshots, adsetId, spend, now) {
   const target = now.getTime() - 6 * 3600 * 1000;
@@ -59,6 +61,9 @@ export function orderAccounts(accounts, dashboard) {
 export async function runRefresh({ now = new Date(), metaClient, hyrosClient, accounts, hyAccounts, dir } = {}) {
   if (running) return { ok: false, reason: 'already running' };
   running = true;
+  progress.startedAt = new Date().toISOString();
+  progress.finishedAt = null;
+  progress.lastError = null;
   const root = dir || mvaRoot();
   const statusPath = path.join(root, 'status.json');
   console.log('[mva] refresh started');
@@ -140,7 +145,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
         creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
       });
       dashboard.unavailableAccounts = decision.notes;
-      dashboard.stateTotals = computeStateTotals({ totals, active: meta, leads: leadRows, windows, now });
+      dashboard.stateTotals = computeStateTotals({ totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
       dashboard.accountCounts = meta.accountCounts || {};
       dashboard.hyros = { byAccount: statuses };
       for (const row of dashboard.adsets) {
@@ -190,19 +195,27 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       adsets: dashboard.adsets.length, unavailable: decision.notes, hyrosError, error: null,
     };
     writeJson(statusPath, status);
+    progress.lastError = null;
     console.log(`[mva] refresh finished: ${dashboard.adsets.length} ad sets${hyrosError ? `; Hyros partial: ${hyrosError}` : ''}`);
     return status;
   } catch (error) {
     const message = publicError(error.message);
     console.error(`[mva] refresh failed: ${message}`);
+    progress.lastError = message;
     const status = { ok: false, at: now.toISOString(), error: message };
     try { writeJson(statusPath, status); } catch { /* status is best-effort */ }
     return status;
   } finally {
+    progress.finishedAt = new Date().toISOString();
     running = false;
   }
 }
 
 export function refreshRunning() {
   return running;
+}
+
+// { running, startedAt, finishedAt, lastError } of the latest run in this process.
+export function refreshProgress() {
+  return { running, ...progress };
 }
