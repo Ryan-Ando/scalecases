@@ -1,3 +1,5 @@
+import { customConversionCounts, resultIndicator } from './fbcc.js';
+
 const FB_API = 'https://graph.facebook.com/v19.0';
 const GAP_MS = 1000;
 // Graph's max page size for these edges. Fewer calls come from combining windows, not a bigger page.
@@ -147,7 +149,8 @@ export function createMetaClient({
 }
 
 const AD_FIELDS = 'ad_id,ad_name,adset_id,campaign_id,campaign_name,spend,impressions,inline_link_clicks,unique_inline_link_clicks,cpm,ctr,actions,cost_per_result';
-const ADSET_FIELDS = 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,inline_link_clicks,unique_inline_link_clicks,cpm,ctr,actions,cost_per_result';
+// `conversions` carries the per-state pixel custom conversions (FB CC leads, display only; see fbcc.js).
+const ADSET_FIELDS = 'adset_id,adset_name,campaign_id,campaign_name,spend,impressions,inline_link_clicks,unique_inline_link_clicks,cpm,ctr,actions,cost_per_result,conversions';
 
 function statusFilter(level) {
   const field = level === 'ad' ? 'ad.effective_status' : 'adset.effective_status';
@@ -194,7 +197,7 @@ async function insightRows(client, account, token, level, windows) {
   return client.paged(insightsUrl(account, token, level, windows), account);
 }
 
-async function lookupIds(client, account, token, ids, fields) {
+export async function lookupIds(client, account, token, ids, fields) {
   const rows = [];
   const unique = [...new Set(ids.filter(Boolean))];
   for (let i = 0; i < unique.length; i += ID_BATCH) {
@@ -226,26 +229,34 @@ function moneyFromMinor(value) {
 //      Hyros leads credited to ad sets that are no longer active.
 const TOTAL_WINDOWS = ['d3', 'd5', 'd30'];
 
-function totalsUrl(account, token, level, windows) {
+function totalsUrl(account, token, level, windows, withConversions = false) {
   const ranges = Object.values(windows).map(window => ({ since: window.start, until: window.end }));
+  const conversions = withConversions && level === 'campaign';
   const params = new URLSearchParams({
     level,
-    fields: level === 'campaign' ? 'campaign_id,campaign_name,spend' : 'adset_id,campaign_id,campaign_name',
+    fields: level === 'campaign' ? `campaign_id,campaign_name,spend${conversions ? ',conversions' : ''}` : 'adset_id,campaign_id,campaign_name',
     time_ranges: JSON.stringify(ranges),
     access_token: token,
     limit: PAGE_LIMIT,
   });
+  if (conversions) {
+    // Same attribution as the ad set insights (Ads Manager), for the FB CC state totals only.
+    params.set('use_unified_attribution_setting', 'true');
+    params.set('action_report_time', 'impression');
+  }
   return `${FB_API}/${account}/insights?${params}`;
 }
 
-export async function pullTotals({ client, accounts, windows, token = readToken() }) {
+// withConversions (main refresh only): also read the display-only FB custom-conversion counts per
+// campaign, in the same GET. The All-states totals path leaves it off, so its request is unchanged.
+export async function pullTotals({ client, accounts, windows, token = readToken(), withConversions = false }) {
   const picked = Object.fromEntries(TOTAL_WINDOWS.filter(key => windows?.[key]).map(key => [key, windows[key]]));
   const campaigns = [];
   const adsets = [];
   const unavailable = [];
   for (const account of accounts) {
     try {
-      const rows = await client.paged(totalsUrl(account, token, 'campaign', picked), account);
+      const rows = await client.paged(totalsUrl(account, token, 'campaign', picked, withConversions), account);
       const byId = new Map();
       for (const row of rows) {
         const key = windowKey(row, picked);
@@ -254,6 +265,11 @@ export async function pullTotals({ client, accounts, windows, token = readToken(
           byId.set(row.campaign_id, { id: row.campaign_id, name: row.campaign_name || '', accountId: account, spend: {} });
         }
         byId.get(row.campaign_id).spend[key] = Number(row.spend) || 0;
+        if (withConversions) {
+          const item = byId.get(row.campaign_id);
+          item.conversions = item.conversions || {};
+          item.conversions[key] = customConversionCounts(row);
+        }
       }
       const indexRows = picked.d30
         ? await client.paged(totalsUrl(account, token, 'adset', { d30: picked.d30 }), account)
@@ -301,16 +317,20 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
         if (!localAdMetrics.has(row.ad_id)) localAdMetrics.set(row.ad_id, {});
         localAdMetrics.get(row.ad_id)[key] = insightMetrics(row);
       }
+      const localFbcc = new Map();
       for (const row of adsetInsights) {
         const key = windowKey(row, windows);
         if (!key || !row.adset_id) continue;
         if (!localAdsetMetrics.has(row.adset_id)) localAdsetMetrics.set(row.adset_id, {});
         localAdsetMetrics.get(row.adset_id)[key] = insightMetrics(row);
+        // Display-only FB custom-conversion counts, kept apart from metrics so no decision reads them.
+        if (!localFbcc.has(row.adset_id)) localFbcc.set(row.adset_id, {});
+        localFbcc.get(row.adset_id)[key] = { counts: customConversionCounts(row), indicator: resultIndicator(row) };
       }
       const adsetIds = [...new Set(activeAds.map(row => row.adset_id))];
       const campaignIds = [...new Set(activeAds.map(row => row.campaign_id))];
-      const adsetRows = await lookupIds(client, account, token, adsetIds, 'id,name,effective_status,campaign_id,daily_budget,updated_time');
-      const campaignRows = await lookupIds(client, account, token, campaignIds, 'id,name,effective_status,daily_budget,lifetime_budget,updated_time');
+      const adsetRows = await lookupIds(client, account, token, adsetIds, 'id,name,status,effective_status,campaign_id,daily_budget,updated_time');
+      const campaignRows = await lookupIds(client, account, token, campaignIds, 'id,name,status,effective_status,daily_budget,lifetime_budget,updated_time');
       const localAds = activeAds.map(row => ({
         id: row.id, name: row.name, status: row.effective_status, adsetId: row.adset_id,
         campaignId: row.campaign_id, createdTime: row.created_time || null,
@@ -318,9 +338,15 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
       }));
       const localAdsets = adsetRows.filter(row => row.effective_status === 'ACTIVE').map(row => ({
         id: row.id, name: row.name, status: row.effective_status, campaignId: row.campaign_id, metrics: {}, accountId: account,
+        // For the Hypotheses change log only (budgets, configured status) and the display-only FB CC columns.
+        configuredStatus: row.status || null,
+        // Ad set lifetime budgets are not read (none exist on these accounts); CBO lifetime budgets are, on the campaign.
+        dailyBudget: moneyFromMinor(row.daily_budget),
+        fbccRaw: localFbcc.get(row.id) || null,
       }));
       const localCampaigns = campaignRows.filter(row => row.effective_status === 'ACTIVE').map(row => ({
         id: row.id, name: row.name, status: row.effective_status, accountId: account,
+        configuredStatus: row.status || null,
         dailyBudget: moneyFromMinor(row.daily_budget),
         lifetimeBudget: moneyFromMinor(row.lifetime_budget),
         updatedTime: row.updated_time || null,
