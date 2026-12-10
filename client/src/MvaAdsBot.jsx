@@ -8,7 +8,7 @@ import { allStatesButton, allStatesRow, allStatesUpdated } from './mvaAllStates.
 
 import { WithFeedbackMenu } from './AdFeedbackMenu.jsx';
 import MvaHypotheses from './MvaHypotheses.jsx';
-import { FBCC_NOTE, fbccCell, fbccStateCell, fbccTag } from './mvaFbcc.js';
+import { FBCC_NOTE, WEBSITE_LEADS_ONLY_LABEL, fbccCell, fbccStateCell, fbccTag, isWebsiteLeadsOnly } from './mvaFbcc.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
@@ -83,7 +83,33 @@ export function FreshnessBanner({ status, dashboard, now }) {
 const WINDOWS = [['5D', 'd5'], ['3D', 'd3'], ['30D', 'd30']];
 
 const CELL = { padding: 6, borderBottom: '1px solid var(--border)' };
-// FB custom-conversion columns: display only, TX/FL/CA only ("—" elsewhere). Never used for actions.
+// FB custom-conversion columns: display only, TX/FL only ("—" elsewhere). CA is website-leads-only:
+// its 6 FB CC cells are one cell with the label "website leads only — not used for decisions".
+// Never used for actions.
+const WLO_STYLE = { color: '#fbbf24', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' };
+
+// The visible CA label (exact text from Levi, Dec 10, 2026).
+export function WebsiteLeadsOnlyLabel({ state = 'CA', inline = false }) {
+  return (
+    <span data-testid="ca-wlo-label" data-state={state} title="CA has no FB custom conversion, only FB Website Leads, which are untrusted. Hyros is the only lead source for decisions."
+      style={inline ? { ...WLO_STYLE, marginLeft: 8 } : WLO_STYLE}>
+      {WEBSITE_LEADS_ONLY_LABEL}
+    </span>
+  );
+}
+
+// The 6 FB CC cells (leads 5D/3D/30D, CPL 5D/3D/30D) of one ad set row, or one label cell for CA.
+function FbccAdsetCells({ row }) {
+  if (isWebsiteLeadsOnly(row.state) || isWebsiteLeadsOnly(row.fbcc?.state)) {
+    return <td colSpan={FBCC_KEYS.length * 2} data-testid="fbcc-ca-wlo" style={{ ...FBCC_TD, textAlign: 'center' }}><WebsiteLeadsOnlyLabel /></td>;
+  }
+  return (
+    <>
+      {FBCC_KEYS.map(key => <td key={`l${key}`} style={FBCC_TD} title={FBCC_NOTE}>{fbccCell(row, key) ? num(fbccCell(row, key).leads) : '—'}</td>)}
+      {FBCC_KEYS.map(key => <td key={`c${key}`} style={FBCC_TD} title={FBCC_NOTE}>{fbccCell(row, key) ? money(fbccCell(row, key).cpl) : '—'}</td>)}
+    </>
+  );
+}
 const FBCC_KEYS = ['d5', 'd3', 'd30'];
 const FBCC_TD = { padding: 6, borderBottom: '1px solid var(--border)', color: '#93c5fd' };
 
@@ -133,8 +159,7 @@ export function AdsetTable({ rows, open, onToggle, onSort, hyros = null }) {
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.hyrosLeads)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.metaLeads)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d30?.hyrosLeads)}</td>
-                {FBCC_KEYS.map(key => <td key={`l${key}`} style={FBCC_TD} title={FBCC_NOTE}>{fbccCell(row, key) ? num(fbccCell(row, key).leads) : '—'}</td>)}
-                {FBCC_KEYS.map(key => <td key={`c${key}`} style={FBCC_TD} title={FBCC_NOTE}>{fbccCell(row, key) ? money(fbccCell(row, key).cpl) : '—'}</td>)}
+                <FbccAdsetCells row={row} />
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.spend)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d3?.spend)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.spend)}</td>
@@ -163,7 +188,9 @@ export function AdsetTable({ rows, open, onToggle, onSort, hyros = null }) {
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.hyrosLeads)}</td>
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.metaLeads)}</td>
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d30?.hyrosLeads)}</td>
-                  {[...FBCC_KEYS, ...FBCC_KEYS].map((key, index) => <td key={`f${index}`} style={FBCC_TD}>—</td>)}
+                  {isWebsiteLeadsOnly(row.state)
+                    ? <td colSpan={FBCC_KEYS.length * 2} data-testid="fbcc-ca-wlo" style={{ ...FBCC_TD, textAlign: 'center' }}><WebsiteLeadsOnlyLabel /></td>
+                    : [...FBCC_KEYS, ...FBCC_KEYS].map((key, index) => <td key={`f${index}`} style={FBCC_TD}>—</td>)}
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.spend)}</td>
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.spend)}</td>
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.spend)}</td>
@@ -182,6 +209,116 @@ export function AdsetTable({ rows, open, onToggle, onSort, hyros = null }) {
         </tbody>
       </table>
     </div>
+  );
+}
+
+// "Cost per lead by state" table. Extracted unchanged except the CA row, which carries the
+// label "website leads only — not used for decisions" next to the state name and in its FB CC cells.
+export function StateTotalsTable({ byState, doc, totalsButton, totalsUpdated, allRow, refreshTotals }) {
+  return (
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+            <thead>
+              <tr>
+                <th style={{ ...CELL, textAlign: 'left' }}>State</th>
+                {WINDOWS.map(([label]) => ['CPL', 'Spend', 'Hyros leads'].map(metric => (
+                  <th key={`${label}-${metric}`} style={{ ...CELL, textAlign: 'right', whiteSpace: 'nowrap' }}>{label} {metric}</th>
+                )))}
+                {WINDOWS.map(([label]) => ['FB CC leads', 'FB CC CPL'].map(metric => (
+                  <th key={`${label}-${metric}`} title={FBCC_NOTE} style={{ ...CELL, textAlign: 'right', whiteSpace: 'nowrap', color: '#93c5fd' }}>{label} {metric}</th>
+                )))}
+              </tr>
+            </thead>
+            <tbody>
+              {byState.states.map(item => {
+                const all = item.state === 'All states';
+                const cell = { ...CELL, textAlign: 'right', fontWeight: all ? 700 : 400 };
+                return (
+                  <tr key={item.state} style={all ? { background: 'var(--surface)' } : undefined}>
+                    <td style={{ ...CELL, fontWeight: all ? 700 : 600 }}>
+                      {item.state}
+                      {isWebsiteLeadsOnly(item.state) && <WebsiteLeadsOnlyLabel state={item.state} inline />}
+                    </td>
+                    {WINDOWS.map(([, key]) => (
+                      <Fragment key={key}>
+                        <td style={{ ...cell, fontWeight: 700 }}>{money(item[key].cpl)}</td>
+                        <td style={cell}>{money(item[key].spend)}</td>
+                        <td style={cell}>
+                          {num(item[key].hyrosLeads)}
+                          {item[key].unattributedLeads > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> (incl. {num(item[key].unattributedLeads)} unattr.)</span>}
+                        </td>
+                      </Fragment>
+                    ))}
+                    {isWebsiteLeadsOnly(item.state)
+                      ? <td colSpan={WINDOWS.length * 2} data-testid="fbcc-state-ca-wlo" style={{ ...cell, textAlign: 'center' }}><WebsiteLeadsOnlyLabel state={item.state} /></td>
+                      : WINDOWS.map(([, key]) => {
+                        const fb = fbccStateCell(doc, item.state, key);
+                        return (
+                          <Fragment key={`fb-${key}`}>
+                            <td style={{ ...cell, color: '#93c5fd' }}>{fb ? num(fb.leads) : '—'}</td>
+                            <td style={{ ...cell, color: '#93c5fd' }}>{fb ? money(fb.cpl) : '—'}</td>
+                          </Fragment>
+                        );
+                      })}
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tbody data-testid="all-states-totals">
+              <tr>
+                <td colSpan={1 + WINDOWS.length * 5} style={{ ...CELL, paddingTop: 14, borderTop: '2px solid var(--border)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      data-testid="refresh-totals"
+                      onClick={() => refreshTotals(false)}
+                      disabled={totalsButton.disabled}
+                      aria-busy={totalsButton.busy}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 6,
+                        border: '1px solid #3b82f6', background: totalsButton.busy ? 'transparent' : '#2563eb', color: totalsButton.busy ? 'var(--text-muted)' : '#fff',
+                        fontSize: 12, fontWeight: 600, cursor: totalsButton.disabled ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {totalsButton.busy && <span aria-hidden="true" style={{ width: 10, height: 10, border: '2px solid var(--border)', borderTopColor: '#3b82f6', borderRadius: '50%', display: 'inline-block', animation: 'mva-spin 0.8s linear infinite' }} />}
+                      {totalsButton.label}
+                    </button>
+                    <span data-testid="totals-updated" style={{ color: 'var(--text-muted)' }}>{totalsUpdated}</span>
+                    <span style={{ color: 'var(--text-muted)' }}>· All-states totals come from their own refresh (all-status Meta spend, every Hyros lead), not the main Refresh data.</span>
+                  </div>
+                  {totalsButton.message && (
+                    <div style={{ marginTop: 4, color: totalsButton.tone === 'error' ? '#ef4444' : (totalsButton.tone === 'warn' ? '#f59e0b' : 'var(--text-muted)') }}>{totalsButton.message}</div>
+                  )}
+                  {allRow.partial && (
+                    <div style={{ marginTop: 4, color: '#f59e0b' }}>
+                      Totals are partial{allRow.pending > 0 ? ` (${num(allRow.pending)} Hyros lead${allRow.pending === 1 ? '' : 's'} pending)` : ''}{allRow.unavailableAccounts.length ? `; missing accounts: ${allRow.unavailableAccounts.join(', ')}` : ''}. Press Refresh totals again to finish.
+                    </div>
+                  )}
+                </td>
+              </tr>
+              <tr style={{ background: 'var(--surface)' }}>
+                <td style={{ ...CELL, fontWeight: 700 }}>All states <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(separate refresh)</span></td>
+                {WINDOWS.map(([, key]) => (
+                  <Fragment key={key}>
+                    <td style={{ ...CELL, textAlign: 'right', fontWeight: 700 }}>{allRow.refreshed ? money(allRow.row[key].cpl) : '—'}</td>
+                    <td style={{ ...CELL, textAlign: 'right', fontWeight: 700 }}>{allRow.refreshed ? money(allRow.row[key].spend) : '—'}</td>
+                    <td style={{ ...CELL, textAlign: 'right', fontWeight: 700 }}>
+                      {allRow.refreshed ? num(allRow.row[key].hyrosLeads) : '—'}
+                      {allRow.refreshed && allRow.row[key].unattributedLeads > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> (incl. {num(allRow.row[key].unattributedLeads)} unattr.)</span>}
+                    </td>
+                  </Fragment>
+                ))}
+                {/* FB CC is not part of the separate All-states refresh (kept independent of the main refresh). */}
+                {WINDOWS.map(([, key]) => (
+                  <Fragment key={`fb-all-${key}`}>
+                    <td style={{ ...CELL, textAlign: 'right' }} title="FB CC leads are not in the separate All-states refresh.">—</td>
+                    <td style={{ ...CELL, textAlign: 'right' }} title="FB CC leads are not in the separate All-states refresh.">—</td>
+                  </Fragment>
+                ))}
+              </tr>
+            </tbody>
+          </table>
+        </div>
   );
 }
 
@@ -366,7 +503,7 @@ export function MvaAdsBotView() {
           <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
             Read only. The action uses the 3-day window. 5-day and 30-day numbers are context. Hyros leads are the cost-per-lead count.
           </div>
-          <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX, FL and CA only.</div>
+          <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, fontSize: 12 }}>
           <button
@@ -512,105 +649,8 @@ export function MvaAdsBotView() {
             Hyros leads still loading{byState.hyrosPending > 0 ? ` (${num(byState.hyrosPending)} lead${byState.hyrosPending === 1 ? '' : 's'} pending)` : ''}. Hyros lead counts are low and CPL is too high until it finishes. It fills in over the next refreshes.
           </p>
         )}
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-            <thead>
-              <tr>
-                <th style={{ ...CELL, textAlign: 'left' }}>State</th>
-                {WINDOWS.map(([label]) => ['CPL', 'Spend', 'Hyros leads'].map(metric => (
-                  <th key={`${label}-${metric}`} style={{ ...CELL, textAlign: 'right', whiteSpace: 'nowrap' }}>{label} {metric}</th>
-                )))}
-                {WINDOWS.map(([label]) => ['FB CC leads', 'FB CC CPL'].map(metric => (
-                  <th key={`${label}-${metric}`} title={FBCC_NOTE} style={{ ...CELL, textAlign: 'right', whiteSpace: 'nowrap', color: '#93c5fd' }}>{label} {metric}</th>
-                )))}
-              </tr>
-            </thead>
-            <tbody>
-              {byState.states.map(item => {
-                const all = item.state === 'All states';
-                const cell = { ...CELL, textAlign: 'right', fontWeight: all ? 700 : 400 };
-                return (
-                  <tr key={item.state} style={all ? { background: 'var(--surface)' } : undefined}>
-                    <td style={{ ...CELL, fontWeight: all ? 700 : 600 }}>{item.state}</td>
-                    {WINDOWS.map(([, key]) => (
-                      <Fragment key={key}>
-                        <td style={{ ...cell, fontWeight: 700 }}>{money(item[key].cpl)}</td>
-                        <td style={cell}>{money(item[key].spend)}</td>
-                        <td style={cell}>
-                          {num(item[key].hyrosLeads)}
-                          {item[key].unattributedLeads > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> (incl. {num(item[key].unattributedLeads)} unattr.)</span>}
-                        </td>
-                      </Fragment>
-                    ))}
-                    {WINDOWS.map(([, key]) => {
-                      const fb = fbccStateCell(doc, item.state, key);
-                      return (
-                        <Fragment key={`fb-${key}`}>
-                          <td style={{ ...cell, color: '#93c5fd' }}>{fb ? num(fb.leads) : '—'}</td>
-                          <td style={{ ...cell, color: '#93c5fd' }}>{fb ? money(fb.cpl) : '—'}</td>
-                        </Fragment>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tbody data-testid="all-states-totals">
-              <tr>
-                <td colSpan={1 + WINDOWS.length * 5} style={{ ...CELL, paddingTop: 14, borderTop: '2px solid var(--border)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      data-testid="refresh-totals"
-                      onClick={() => refreshTotals(false)}
-                      disabled={totalsButton.disabled}
-                      aria-busy={totalsButton.busy}
-                      style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 12px', borderRadius: 6,
-                        border: '1px solid #3b82f6', background: totalsButton.busy ? 'transparent' : '#2563eb', color: totalsButton.busy ? 'var(--text-muted)' : '#fff',
-                        fontSize: 12, fontWeight: 600, cursor: totalsButton.disabled ? 'not-allowed' : 'pointer',
-                      }}
-                    >
-                      {totalsButton.busy && <span aria-hidden="true" style={{ width: 10, height: 10, border: '2px solid var(--border)', borderTopColor: '#3b82f6', borderRadius: '50%', display: 'inline-block', animation: 'mva-spin 0.8s linear infinite' }} />}
-                      {totalsButton.label}
-                    </button>
-                    <span data-testid="totals-updated" style={{ color: 'var(--text-muted)' }}>{totalsUpdated}</span>
-                    <span style={{ color: 'var(--text-muted)' }}>· All-states totals come from their own refresh (all-status Meta spend, every Hyros lead), not the main Refresh data.</span>
-                  </div>
-                  {totalsButton.message && (
-                    <div style={{ marginTop: 4, color: totalsButton.tone === 'error' ? '#ef4444' : (totalsButton.tone === 'warn' ? '#f59e0b' : 'var(--text-muted)') }}>{totalsButton.message}</div>
-                  )}
-                  {allRow.partial && (
-                    <div style={{ marginTop: 4, color: '#f59e0b' }}>
-                      Totals are partial{allRow.pending > 0 ? ` (${num(allRow.pending)} Hyros lead${allRow.pending === 1 ? '' : 's'} pending)` : ''}{allRow.unavailableAccounts.length ? `; missing accounts: ${allRow.unavailableAccounts.join(', ')}` : ''}. Press Refresh totals again to finish.
-                    </div>
-                  )}
-                </td>
-              </tr>
-              <tr style={{ background: 'var(--surface)' }}>
-                <td style={{ ...CELL, fontWeight: 700 }}>All states <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>(separate refresh)</span></td>
-                {WINDOWS.map(([, key]) => (
-                  <Fragment key={key}>
-                    <td style={{ ...CELL, textAlign: 'right', fontWeight: 700 }}>{allRow.refreshed ? money(allRow.row[key].cpl) : '—'}</td>
-                    <td style={{ ...CELL, textAlign: 'right', fontWeight: 700 }}>{allRow.refreshed ? money(allRow.row[key].spend) : '—'}</td>
-                    <td style={{ ...CELL, textAlign: 'right', fontWeight: 700 }}>
-                      {allRow.refreshed ? num(allRow.row[key].hyrosLeads) : '—'}
-                      {allRow.refreshed && allRow.row[key].unattributedLeads > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}> (incl. {num(allRow.row[key].unattributedLeads)} unattr.)</span>}
-                    </td>
-                  </Fragment>
-                ))}
-                {/* FB CC is not part of the separate All-states refresh (kept independent of the main refresh). */}
-                {WINDOWS.map(([, key]) => (
-                  <Fragment key={`fb-all-${key}`}>
-                    <td style={{ ...CELL, textAlign: 'right' }} title="FB CC leads are not in the separate All-states refresh.">—</td>
-                    <td style={{ ...CELL, textAlign: 'right' }} title="FB CC leads are not in the separate All-states refresh.">—</td>
-                  </Fragment>
-                ))}
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+        <StateTotalsTable byState={byState} doc={doc} totalsButton={totalsButton} totalsUpdated={totalsUpdated} allRow={allRow} refreshTotals={refreshTotals} />
+        </section>
 
       <section style={{ marginTop: 16 }}>
         <h2 style={{ fontSize: 15, marginBottom: 6 }}>Self-audit</h2>

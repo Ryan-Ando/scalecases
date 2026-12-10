@@ -6,10 +6,11 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { loadConfig } from '../mva/config.js';
-import { attachFbcc, customConversionCounts, resultTypeOf } from '../mva/fbcc.js';
+import { FBCC_STATES, WEBSITE_LEADS_ONLY_LABEL, attachFbcc, customConversionCounts, resultTypeOf } from '../mva/fbcc.js';
 import { createMetaClient, pullMeta, pullTotals } from '../mva/metaRead.js';
 import { assembleDashboard } from '../mva/metrics.js';
 import { allWindows } from '../mva/time.js';
+import { computeStateTotals } from '../mva/stateTotals.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const NOW = new Date('2026-12-10T21:00:00Z');
@@ -64,8 +65,9 @@ test('Kill/Watch/Keep decisions are byte-identical with and without FB CC data',
   assert.equal(tx.fbcc.windows.d3.cpl, 240);
   assert.equal(tx.fbcc.tag, 'Custom conversion: tx');
   const ca = withData.adsets.find(r => r.id === 's-ca');
-  assert.equal(ca.fbcc.tag, 'Website lead (not used)');
-  assert.equal(ca.fbcc.available, false, 'no CA custom conversion reported: shown as —');
+  assert.equal(ca.fbcc.tag, 'website leads only — not used for decisions', 'CA is website-leads-only (Levi, Dec 10)');
+  assert.equal(ca.fbcc.leadSource, 'website-leads-only');
+  assert.equal(ca.fbcc.available, false, 'CA never has FB CC numbers: the label is shown instead');
   assert.equal(ca.fbcc.windows.d3, null);
   const sc = withData.adsets.find(r => r.id === 's-sc');
   assert.equal(sc.fbcc.state, null, 'only TX, FL and CA get FB CC numbers');
@@ -110,4 +112,53 @@ test('the main pull reads conversions in the same GETs; the All-states pullTotal
   assert.equal(plain.campaigns[0].conversions, undefined);
   const allStates = fs.readFileSync(path.join(HERE, '..', 'mva', 'allStatesTotals.js'), 'utf8');
   assert.ok(!/withConversions|fbcc/.test(allStates), 'All-states path does not read FB CC');
+});
+
+test('CA is website-leads-only: no FB count or CPL even if Meta reports a CA custom conversion', () => {
+  const f = fixture(true);
+  // Force a CA custom-conversion report in both the ad set rows and the campaign totals.
+  f.adsets[1].fbccRaw = {
+    d3: { counts: { 'offsite_conversion.fb_pixel_custom.ca': 4 }, indicator: 'conversions:offsite_conversion.fb_pixel_custom.ca' },
+    d5: { counts: { 'offsite_conversion.fb_pixel_custom.ca': 6 } }, d30: { counts: { 'offsite_conversion.fb_pixel_custom.ca': 20 } },
+  };
+  const totals = { campaigns: [
+    { id: 'c-tx', name: 'CBO TX', conversions: { d3: { 'offsite_conversion.fb_pixel_custom.tx': 9 }, d5: { 'offsite_conversion.fb_pixel_custom.tx': 12 }, d30: { 'offsite_conversion.fb_pixel_custom.tx': 60 } } },
+    { id: 'c-ca', name: 'LSS CA', conversions: { d3: { 'offsite_conversion.fb_pixel_custom.ca': 7 }, d5: { 'offsite_conversion.fb_pixel_custom.ca': 9 }, d30: { 'offsite_conversion.fb_pixel_custom.ca': 40 } } },
+  ] };
+  const base = assembleDashboard(fixture(false));
+  const dash = assembleDashboard(f);
+  dash.stateTotals = computeStateTotals({ totals, active: { campaigns: f.campaigns, adsets: f.adsets, ads: f.ads }, leads: f.leads, windows: W, now: NOW });
+  attachFbcc(dash, { adsets: f.adsets, totals });
+  const strip = (d) => JSON.stringify(d.adsets.map(({ fbcc, ...row }) => row));
+  assert.equal(strip(dash), strip(base), 'decisions byte-identical with CA FB data present');
+  assert.equal(FBCC_STATES.CA.mode, 'website-leads-only');
+  assert.deepEqual(FBCC_STATES.CA.actionTypes, [], 'CA has no custom-conversion action type');
+  const ca = dash.adsets.find(r => r.id === 's-ca');
+  assert.equal(ca.fbcc.available, false);
+  assert.equal(ca.fbcc.label, WEBSITE_LEADS_ONLY_LABEL);
+  assert.equal(ca.fbcc.conversion, null);
+  for (const key of ['d5', 'd3', 'd30']) assert.equal(ca.fbcc.windows[key], null, `CA ad set ${key} has no FB count`);
+  assert.ok(dash.stateTotals?.fbcc, 'state totals carry fbcc');
+  {
+    const st = dash.stateTotals.fbcc.CA;
+    assert.equal(st.leadSource, 'website-leads-only');
+    assert.equal(st.label, WEBSITE_LEADS_ONLY_LABEL);
+    assert.equal(st.available, false);
+    for (const key of ['d5', 'd3', 'd30']) assert.equal(st.windows[key], null, `CA state ${key} has no FB count`);
+    assert.equal(dash.stateTotals.fbcc.TX.windows.d3.leads, 9, 'TX still counts its custom conversion');
+  }
+  assert.equal(dash.fbcc.states.CA.leadSource, 'website-leads-only');
+  assert.equal(dash.fbcc.states.CA.label, WEBSITE_LEADS_ONLY_LABEL);
+  assert.equal(WEBSITE_LEADS_ONLY_LABEL, 'website leads only \u2014 not used for decisions');
+});
+
+test('no decision path reads FB counts: decisions identical when every FB count is changed', () => {
+  const a = fixture(true);
+  const b = fixture(true);
+  for (const adset of b.adsets) for (const w of Object.values(adset.fbccRaw || {})) for (const k of Object.keys(w.counts || {})) w.counts[k] = 999;
+  const da = assembleDashboard(a); attachFbcc(da, { adsets: a.adsets, totals: null });
+  const db = assembleDashboard(b); attachFbcc(db, { adsets: b.adsets, totals: null });
+  const strip = (d) => JSON.stringify(d.adsets.map(({ fbcc, ...row }) => row));
+  assert.equal(strip(da), strip(db));
+  assert.deepEqual(da.adsets.map(r => [r.action, r.reason]), db.adsets.map(r => [r.action, r.reason]));
 });

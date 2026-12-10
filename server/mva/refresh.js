@@ -155,7 +155,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
       dashboard.unavailableAccounts = decision.notes;
       dashboard.stateTotals = computeStateTotals({ totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
       dashboard.accountCounts = meta.accountCounts || {};
-      // Display-only FB custom-conversion leads (TX/FL/CA). Runs after every call above is made and
+      // Display-only FB custom-conversion leads (TX/FL; CA is website-leads-only and gets a label, no FB numbers). Runs after every call above is made and
       // only adds fbcc fields; nothing that decides Kill/Watch/Scale/Keep reads them.
       attachFbcc(dashboard, { adsets: meta.adsets, totals });
       dashboard.hyros = { byAccount: statuses, ...hyrosState };
