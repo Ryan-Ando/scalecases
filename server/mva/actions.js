@@ -1,3 +1,5 @@
+import { isWebsiteLeadsOnly } from './fbcc.js';
+
 const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
 
 function num(value) {
@@ -216,11 +218,14 @@ export function sopFindings(row, ctx, config) {
       ctx.recentBudgetChange);
   }
 
-  if (num(row.websiteLeads) > 0) {
+  // SOP-9 compares Hyros leads with Meta/FB leads. CA is website-leads-only (Levi, Dec 10, 2026):
+  // its FB leads are untrusted Website Leads, so CA ad sets never get a SOP-9 flag. Flags only;
+  // the action is decided before sopFindings() runs.
+  if (!isWebsiteLeadsOnly(row.state) && num(row.websiteLeads) > 0) {
     push('SOP-9', 'disagreement', 'ignore website leads',
       `${row.name} has ${row.websiteLeads} website leads in the payload. They are ignored. Hyros leads ${row.leads3d}, Meta leads ${row.metaLeads3d}.`,
       { websiteLeads: row.websiteLeads, hyrosLeads: row.leads3d, metaLeads: row.metaLeads3d });
-  } else if (row.metaWould && row.metaWould !== row.action && (row.action === 'Kill' || row.metaWould === 'Kill')) {
+  } else if (!isWebsiteLeadsOnly(row.state) && row.metaWould && row.metaWould !== row.action && (row.action === 'Kill' || row.metaWould === 'Kill')) {
     push('SOP-9', 'disagreement', 'weigh Hyros and Meta together',
       `${row.name} is ${row.action} on ${row.leads3d} Hyros leads. Meta reports ${row.metaLeads3d} leads, which would be ${row.metaWould}. Spend ${money(spend)}.`,
       { hyrosLeads: row.leads3d, metaLeads: row.metaLeads3d, metaWould: row.metaWould, spend });

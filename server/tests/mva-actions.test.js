@@ -111,8 +111,9 @@ test('SOP checkers cover the prior without driving the action', () => {
   }, config);
   assert.ok(recovery.some(item => item.id === 'SOP-8'));
 
+  // TX: CA is website-leads-only and never gets SOP-9 (see the SOP-9 CA test below).
   const sources = sopFindings(row({
-    action: 'Kill', killIds: ['state-zero-leads'], spend3d: 300, leads3d: 0, metaLeads3d: 4, metaWould: 'Keep',
+    state: 'TX', action: 'Kill', killIds: ['state-zero-leads'], spend3d: 300, leads3d: 0, metaLeads3d: 4, metaWould: 'Keep',
   }), {}, config);
   assert.ok(sources.some(item => item.id === 'SOP-9'));
 
@@ -178,4 +179,26 @@ test('audit accuracy is counted per action and per horizon', () => {
   assert.equal(later.calls[0].outcomes.d7.match, true);
   assert.equal(later.accuracy.Kill.d7.rate, 1);
   assert.equal(later.accuracy.Scale.d7.resolved, 0);
+});
+
+test('SOP-9 Hyros-vs-Meta check skips CA ad sets (website-leads-only); TX still flagged; actions unchanged', () => {
+  const mismatch = { action: 'Watch', leads3d: 1, metaLeads3d: 0, metaWould: 'Kill', spend3d: 412 };
+  const ca = sopFindings(row({ ...mismatch, state: 'CA', name: '1102-Abd Point BW3 PR-1 - lss ca - 1/2' }), {}, config);
+  const tx = sopFindings(row({ ...mismatch, state: 'TX', name: 'TX set' }), {}, config);
+  assert.equal(ca.some(item => item.id === 'SOP-9'), false, 'CA gets no SOP-9 flag');
+  assert.equal(tx.some(item => item.id === 'SOP-9'), true, 'TX still gets SOP-9');
+  // The other SOP-9 branch (website leads in the payload) also skips CA.
+  const caWeb = sopFindings(row({ state: 'CA', websiteLeads: 3 }), {}, config);
+  const txWeb = sopFindings(row({ state: 'TX', websiteLeads: 3 }), {}, config);
+  assert.equal(caWeb.some(item => item.id === 'SOP-9'), false);
+  assert.equal(txWeb.some(item => item.id === 'SOP-9'), true);
+  // Every other finding on the CA row is the same as on the TX row (only SOP-9 differs).
+  const ids = (list) => list.map(item => item.id).filter(id => id !== 'SOP-9');
+  assert.deepEqual(ids(ca), ids(tx));
+  // sopFindings only returns flags: it never changes the row's action.
+  const caRow = row({ ...mismatch, state: 'CA' });
+  const before = JSON.stringify(caRow);
+  sopFindings(caRow, {}, config);
+  assert.equal(JSON.stringify(caRow), before, 'sopFindings does not mutate the row');
+  assert.equal(caRow.action, 'Watch');
 });

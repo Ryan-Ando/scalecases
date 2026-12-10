@@ -76,7 +76,13 @@ test('Kill/Watch/Keep decisions are byte-identical with and without FB CC data',
 
 test('no decision module reads FB CC data', () => {
   for (const file of ['actions.js', 'metrics.js', 'leads.js', 'stateTotals.js', 'audit.js']) {
-    const src = fs.readFileSync(path.join(HERE, '..', 'mva', file), 'utf8');
+    let src = fs.readFileSync(path.join(HERE, '..', 'mva', file), 'utf8');
+    if (file === 'actions.js') {
+      // Allowed: the SOP-9 CA skip reuses the website-leads-only state check (no FB counts).
+      const allowed = "import { isWebsiteLeadsOnly } from './fbcc.js';";
+      assert.equal(src.split(allowed).length - 1, 1, 'actions.js imports only isWebsiteLeadsOnly from fbcc.js');
+      src = src.replace(allowed, '');
+    }
     assert.ok(!/fbcc|customConversion|conversions/i.test(src), `${file} must not mention FB CC`);
   }
 });
