@@ -7,6 +7,8 @@ import { advanceHyros, buildIdIndex, createHyrosClient, HYROS_ACCOUNT_CLICKS, HY
 import { creditsForWindow } from './leads.js';
 import { assembleDashboard } from './metrics.js';
 import { adAccounts, createMetaClient, publicError, pullMeta, pullTotals, readToken, selectAccounts } from './metaRead.js';
+import { attachFbcc } from './fbcc.js';
+import { detectHypotheses } from './hypotheses.js';
 import { computeStateTotals } from './stateTotals.js';
 import { mvaRoot, pruneOlderThan, readJson, writeJson } from './store.js';
 import { addDays, allWindows, isoDatePT } from './time.js';
@@ -58,7 +60,7 @@ export function orderAccounts(accounts, dashboard) {
   });
 }
 
-export async function runRefresh({ now = new Date(), metaClient, hyrosClient, accounts, hyAccounts, dir } = {}) {
+export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hypothesesClient, accounts, hyAccounts, dir } = {}) {
   if (running) return { ok: false, reason: 'already running' };
   running = true;
   progress.startedAt = new Date().toISOString();
@@ -78,7 +80,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
     if (!decision.publish) throw new Error(decision.error);
     // All-status campaign spend and the full ad set -> campaign index. Never blocks publishing.
     const unavailableMeta = new Set((meta.unavailable || []).map(item => item.account));
-    const totals = await pullTotals({ client, accounts: metaAccounts.filter(id => !unavailableMeta.has(id)), windows, token: readToken() });
+    const totals = await pullTotals({ client, accounts: metaAccounts.filter(id => !unavailableMeta.has(id)), windows, token: readToken(), withConversions: true });
     for (const item of meta.unavailable || []) totals.unavailable.push(item);
     const hyrosCfg = {
       cycleCap: HYROS_CYCLE_CAP, listPages: HYROS_LIST_PAGES, accountClicks: HYROS_ACCOUNT_CLICKS,
@@ -153,6 +155,9 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       dashboard.unavailableAccounts = decision.notes;
       dashboard.stateTotals = computeStateTotals({ totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
       dashboard.accountCounts = meta.accountCounts || {};
+      // Display-only FB custom-conversion leads (TX/FL/CA). Runs after every call above is made and
+      // only adds fbcc fields; nothing that decides Kill/Watch/Scale/Keep reads them.
+      attachFbcc(dashboard, { adsets: meta.adsets, totals });
       dashboard.hyros = { byAccount: statuses, ...hyrosState };
       // Leads not tied to an account yet ('*') may belong to any row, so a row is only
       // ready when its account and '*' are both ready.
@@ -175,6 +180,20 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
     const pending = Object.fromEntries([...accountIds, UNCLASSIFIED].map(id => [id, { status: 'pending', calls: 0, pending: 0 }]));
     let dashboard = publish(knownLeads, pending, { ...(hyrosCache.list || {}), complete: false });
     console.log(`[mva] meta published: ${dashboard.adsets.length} ad sets; Hyros pending`);
+
+    // Hypotheses: log changes made in Meta since the last refresh that have no feedback note.
+    // Read-only over the dashboard, so it never changes a call; its own small Meta budget (status
+    // lookups for ids that left the active set) so it cannot starve the main pull. Never blocks.
+    let hypotheses = null;
+    try {
+      hypotheses = await detectHypotheses({
+        root, meta, previousDash, dashboard, now, goals: config.goals || {}, token: readToken(),
+        client: hypothesesClient || createMetaClient({ token: readToken(), callCap: 6, perAccountBudget: 2 }),
+      });
+      console.log(`[mva] hypotheses: ${hypotheses.initialized ? 'state initialized' : `${hypotheses.changes} changes, ${hypotheses.added} confirmed silent, ${hypotheses.pending} pending, ${hypotheses.reverted} reverted`}`);
+    } catch (error) {
+      console.error(`[mva] hypotheses skipped: ${publicError(error.message)}`);
+    }
 
     try {
       const hy = hyrosClient || createHyrosClient({ callCap: hyrosCfg.cycleCap });
@@ -204,6 +223,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       ok: true, at: now.toISOString(), calls: { meta: client.calls ? client.calls() : meta.calls, hyros: hyrosCalls },
       adsets: dashboard.adsets.length, unavailable: decision.notes, hyrosError, error: null,
       hyros: hyrosState,
+      hypotheses: hypotheses ? { added: hypotheses.added || 0, changes: hypotheses.changes || 0, initialized: Boolean(hypotheses.initialized) } : null,
     };
     writeJson(statusPath, status);
     progress.lastError = null;

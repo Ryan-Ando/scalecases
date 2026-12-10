@@ -7,6 +7,8 @@ import { IDLE, refreshView, runRefreshFlow, updatedLine } from './mvaRefresh.js'
 import { allStatesButton, allStatesRow, allStatesUpdated } from './mvaAllStates.js';
 
 import { WithFeedbackMenu } from './AdFeedbackMenu.jsx';
+import MvaHypotheses from './MvaHypotheses.jsx';
+import { FBCC_NOTE, fbccCell, fbccStateCell, fbccTag } from './mvaFbcc.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
@@ -81,6 +83,9 @@ export function FreshnessBanner({ status, dashboard, now }) {
 const WINDOWS = [['5D', 'd5'], ['3D', 'd3'], ['30D', 'd30']];
 
 const CELL = { padding: 6, borderBottom: '1px solid var(--border)' };
+// FB custom-conversion columns: display only, TX/FL/CA only ("—" elsewhere). Never used for actions.
+const FBCC_KEYS = ['d5', 'd3', 'd30'];
+const FBCC_TD = { padding: 6, borderBottom: '1px solid var(--border)', color: '#93c5fd' };
 
 function AdsetTableHead({ onSort }) {
   return (
@@ -90,6 +95,8 @@ function AdsetTableHead({ onSort }) {
           ['name', 'Ad set'], ['action', 'Action'],
           ['cpl5', 'CPL 5D'], ['cpl3', 'CPL 3D'], ['cpl30', 'CPL 30D'],
           ['leads5', 'Hyros leads 5D'], ['leads3', 'Hyros leads 3D'], ['meta', 'Meta leads 3D'], ['leads30', 'Hyros leads 30D'],
+          ['fbccLeads5', 'FB CC leads 5D'], ['fbccLeads3', 'FB CC leads 3D'], ['fbccLeads30', 'FB CC leads 30D'],
+          ['fbccCpl5', 'FB CC CPL 5D'], ['fbccCpl3', 'FB CC CPL 3D'], ['fbccCpl30', 'FB CC CPL 30D'],
           ['spend5', 'Spend 5D'], ['spend3', 'Spend 3D'], ['spend30', 'Spend 30D'],
           ['cpm', 'CPM'], ['cpulc', 'Cost / unique click'], ['hyrosRevenue', 'Hyros revenue'],
           ['velocity', 'Velocity'], ['ctrDecay', 'CTR decay'], ['hookRate', 'Hook rate'], ['state', 'State'],
@@ -116,6 +123,7 @@ export function AdsetTable({ rows, open, onToggle, onSort, hyros = null }) {
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>
                   <WithFeedbackMenu row={row}><div>{row.name}</div></WithFeedbackMenu>
                   <div style={{ color: 'var(--text-muted)' }}>{row.campaignName}{row.alreadyOff ? ' · already off' : ''}{row.leadMismatch ? ' · lead mismatch' : ''}{rowPartial(row, hyros) ? <span style={{ color: '#f59e0b' }}> · Hyros partial</span> : null}</div>
+                  {fbccTag(row) && <div data-testid="fbcc-tag" title={fbccTag(row).title} style={{ color: fbccTag(row).tone === 'ok' ? '#93c5fd' : 'var(--text-muted)', fontSize: 11 }}>{fbccTag(row).text}</div>}
                 </td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} title={row.reason}><Chip action={row.action} provisional={rowPartial(row, hyros)} /></td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.cpl)}</td>
@@ -125,6 +133,8 @@ export function AdsetTable({ rows, open, onToggle, onSort, hyros = null }) {
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.hyrosLeads)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.metaLeads)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d30?.hyrosLeads)}</td>
+                {FBCC_KEYS.map(key => <td key={`l${key}`} style={FBCC_TD} title={FBCC_NOTE}>{fbccCell(row, key) ? num(fbccCell(row, key).leads) : '—'}</td>)}
+                {FBCC_KEYS.map(key => <td key={`c${key}`} style={FBCC_TD} title={FBCC_NOTE}>{fbccCell(row, key) ? money(fbccCell(row, key).cpl) : '—'}</td>)}
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.spend)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d3?.spend)}</td>
                 <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.spend)}</td>
@@ -153,6 +163,7 @@ export function AdsetTable({ rows, open, onToggle, onSort, hyros = null }) {
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.hyrosLeads)}</td>
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.metaLeads)}</td>
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d30?.hyrosLeads)}</td>
+                  {[...FBCC_KEYS, ...FBCC_KEYS].map((key, index) => <td key={`f${index}`} style={FBCC_TD}>—</td>)}
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.spend)}</td>
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.spend)}</td>
                   <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.spend)}</td>
@@ -301,6 +312,11 @@ export function MvaAdsBotView() {
         spend5: ['d5', 'spend'], spend3: ['d3', 'spend'], spend30: ['d30', 'spend'],
         meta: ['d3', 'metaLeads'],
       };
+      const fb = { fbccLeads5: ['d5', 'leads'], fbccLeads3: ['d3', 'leads'], fbccLeads30: ['d30', 'leads'], fbccCpl5: ['d5', 'cpl'], fbccCpl3: ['d3', 'cpl'], fbccCpl30: ['d30', 'cpl'] }[sort.key];
+      if (fb) {
+        const amount = fbccCell(row, fb[0])?.[fb[1]];
+        return amount == null ? Infinity : amount;
+      }
       if (fields[sort.key]) {
         const [windowKey, metric] = fields[sort.key];
         const amount = row.windows?.[windowKey]?.[metric];
@@ -350,6 +366,7 @@ export function MvaAdsBotView() {
           <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
             Read only. The action uses the 3-day window. 5-day and 30-day numbers are context. Hyros leads are the cost-per-lead count.
           </div>
+          <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX, FL and CA only.</div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, fontSize: 12 }}>
           <button
@@ -503,6 +520,9 @@ export function MvaAdsBotView() {
                 {WINDOWS.map(([label]) => ['CPL', 'Spend', 'Hyros leads'].map(metric => (
                   <th key={`${label}-${metric}`} style={{ ...CELL, textAlign: 'right', whiteSpace: 'nowrap' }}>{label} {metric}</th>
                 )))}
+                {WINDOWS.map(([label]) => ['FB CC leads', 'FB CC CPL'].map(metric => (
+                  <th key={`${label}-${metric}`} title={FBCC_NOTE} style={{ ...CELL, textAlign: 'right', whiteSpace: 'nowrap', color: '#93c5fd' }}>{label} {metric}</th>
+                )))}
               </tr>
             </thead>
             <tbody>
@@ -522,13 +542,22 @@ export function MvaAdsBotView() {
                         </td>
                       </Fragment>
                     ))}
+                    {WINDOWS.map(([, key]) => {
+                      const fb = fbccStateCell(doc, item.state, key);
+                      return (
+                        <Fragment key={`fb-${key}`}>
+                          <td style={{ ...cell, color: '#93c5fd' }}>{fb ? num(fb.leads) : '—'}</td>
+                          <td style={{ ...cell, color: '#93c5fd' }}>{fb ? money(fb.cpl) : '—'}</td>
+                        </Fragment>
+                      );
+                    })}
                   </tr>
                 );
               })}
             </tbody>
             <tbody data-testid="all-states-totals">
               <tr>
-                <td colSpan={1 + WINDOWS.length * 3} style={{ ...CELL, paddingTop: 14, borderTop: '2px solid var(--border)' }}>
+                <td colSpan={1 + WINDOWS.length * 5} style={{ ...CELL, paddingTop: 14, borderTop: '2px solid var(--border)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <button
                       type="button"
@@ -570,6 +599,13 @@ export function MvaAdsBotView() {
                     </td>
                   </Fragment>
                 ))}
+                {/* FB CC is not part of the separate All-states refresh (kept independent of the main refresh). */}
+                {WINDOWS.map(([, key]) => (
+                  <Fragment key={`fb-all-${key}`}>
+                    <td style={{ ...CELL, textAlign: 'right' }} title="FB CC leads are not in the separate All-states refresh.">—</td>
+                    <td style={{ ...CELL, textAlign: 'right' }} title="FB CC leads are not in the separate All-states refresh.">—</td>
+                  </Fragment>
+                ))}
               </tr>
             </tbody>
           </table>
@@ -586,6 +622,9 @@ export function MvaAdsBotView() {
         </div>
         <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>A new call is stored when the action changes. Day 1, day 3, and day 7 outcomes fill in after the fact.</div>
       </section>
+
+      {/* Page footer, always last: unverified hypotheses about silent changes. Display only. */}
+      <MvaHypotheses />
     </div>
   );
 }
