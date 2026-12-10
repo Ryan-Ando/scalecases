@@ -90,7 +90,7 @@ test('every ad set row in the campaign table gets a menu, and expanded ads get t
   assert.equal(collapsed.includes('Options for Ad One'), false);
   const expanded = html(h(AdsetTable, { rows: [ROW], open: new Set(['set1']), onToggle() {}, onSort() {} }));
   assert.match(expanded, /aria-label="Options for Ad One"/);
-  assert.match(expanded, /Test NC/, 'the campaign line under the name is still there');
+  assert.doesNotMatch(expanded, /Test NC/, 'the campaign name line under the ad set name is removed (compact rows, Dec 10)');
 });
 
 test('the menu only talks to /api/mva/feedback', () => {

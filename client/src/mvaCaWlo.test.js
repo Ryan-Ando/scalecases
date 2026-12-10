@@ -51,15 +51,16 @@ test('CA ad set row: the 6 FB CC cells are one cell with the label, and no FB co
   const txRow = trs.find(t => t.includes('>TX set<'));
   const caAd = trs.find(t => t.includes('CA ad'));
   assert.ok(caRow && txRow && caAd);
-  assert.match(caRow, /<td colSpan="6"[^>]*data-testid="fbcc-ca-wlo"/);
+  assert.match(caRow, /<span[^>]*data-testid="fb-block"[^>]*data-kind="ca-wlo"/, 'CA FB block shows the label');
   assert.ok(caRow.includes(LABEL));
   assert.ok(!/>77</.test(caRow), 'no CA FB count');
   assert.ok(caAd.includes(LABEL), 'expanded CA ad row also shows the label');
   assert.ok(!txRow.includes(LABEL), 'TX rows have no CA label');
   assert.ok(/>5</.test(txRow), 'TX still shows its FB CC count');
-  // Same number of columns on CA and TX rows (colSpan 6 replaces 6 cells).
-  const cols = (tr) => [...tr.matchAll(/<td\b([^>]*)>/g)].reduce((n, m) => n + Number((m[1].match(/colSpan="(\d+)"/) || [])[1] || 1), 0);
-  assert.equal(cols(caRow), cols(txRow));
+  // Compact rows: one cell per row.
+  const cols = (tr) => [...tr.matchAll(/<td\b/g)].length;
+  assert.equal(cols(caRow), 1);
+  assert.equal(cols(txRow), 1);
 });
 
 test('Cost per lead by state: the CA row shows the label next to the state name and in its FB CC cells', () => {
