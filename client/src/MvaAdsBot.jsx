@@ -6,7 +6,7 @@ import { campaignAllStatus, groupByAccountCampaign, stateTable } from './mvaLayo
 import { IDLE, refreshView, runRefreshFlow, updatedLine } from './mvaRefresh.js';
 import { allStatesButton, allStatesRow, allStatesUpdated } from './mvaAllStates.js';
 
-import { WithFeedbackMenu } from './AdFeedbackMenu.jsx';
+import AdFeedbackMenu from './AdFeedbackMenu.jsx';
 import MvaHypotheses from './MvaHypotheses.jsx';
 import { FBCC_NOTE, WEBSITE_LEADS_ONLY_LABEL, fbccCell, fbccStateCell, fbccTag, isWebsiteLeadsOnly } from './mvaFbcc.js';
 
@@ -98,114 +98,167 @@ export function WebsiteLeadsOnlyLabel({ state = 'CA', inline = false }) {
   );
 }
 
-// The 6 FB CC cells (leads 5D/3D/30D, CPL 5D/3D/30D) of one ad set row, or one label cell for CA.
-function FbccAdsetCells({ row }) {
+// Compact sort control (replaces the clickable column headers of the old wide table). Same sort keys
+// and the same toggle behaviour: picking the current key flips the direction.
+const SORT_OPTIONS = [
+  ['action', 'Action'], ['name', 'Ad set'],
+  ['cpl5', 'CPL 5D'], ['cpl3', 'CPL 3D'], ['cpl30', 'CPL 30D'],
+  ['leads5', 'Hyros leads 5D'], ['leads3', 'Hyros leads 3D'], ['meta', 'Meta leads 3D'], ['leads30', 'Hyros leads 30D'],
+  ['fbccLeads5', 'FB CC leads 5D'], ['fbccLeads3', 'FB CC leads 3D'], ['fbccLeads30', 'FB CC leads 30D'],
+  ['fbccCpl5', 'FB CC CPL 5D'], ['fbccCpl3', 'FB CC CPL 3D'], ['fbccCpl30', 'FB CC CPL 30D'],
+  ['spend5', 'Spend 5D'], ['spend3', 'Spend 3D'], ['spend30', 'Spend 30D'],
+  ['cpm', 'CPM'], ['cpulc', 'Cost / unique click'], ['hyrosRevenue', 'Hyros revenue'],
+  ['velocity', 'Velocity'], ['ctrDecay', 'CTR decay'], ['hookRate', 'Hook rate'], ['state', 'State'],
+];
+
+export function SortControl({ sort, onSort, onDir }) {
+  return (
+    <span data-testid="sort-control" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+      <label htmlFor="mva-sort" style={{ color: 'var(--text-muted)' }}>Sort</label>
+      <select id="mva-sort" value={sort.key} onChange={event => onSort(event.target.value)} style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid var(--border)' }}>
+        {SORT_OPTIONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select>
+      <button type="button" onClick={onDir} aria-label={sort.dir === 1 ? 'Sort ascending, click for descending' : 'Sort descending, click for ascending'}
+        title={sort.dir === 1 ? 'Ascending' : 'Descending'}
+        style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' }}>
+        {sort.dir === 1 ? '▲' : '▼'}
+      </button>
+    </span>
+  );
+}
+
+const ROW_TD = { padding: '4px 8px', borderBottom: '1px solid var(--border)', verticalAlign: 'top' };
+const MUTED = { color: 'var(--text-muted)' };
+
+// One compact stat block: "5D  CPL $x · N leads · $y". Same money()/num() formats as the old columns.
+// boldCpl keeps the old bold 3D CPL.
+function StatBlock({ label, windowKey, windows, boldCpl = false }) {
+  const w = windows?.[windowKey] || {};
+  return (
+    <span data-testid="stat-block" data-window={windowKey} style={{ display: 'inline-flex', gap: 5, alignItems: 'baseline', whiteSpace: 'nowrap', padding: '1px 7px', border: '1px solid var(--border)', borderRadius: 6 }}>
+      <span style={{ ...MUTED, fontWeight: 600 }}>{label}</span>
+      <span><span style={MUTED}>CPL </span><strong style={{ fontWeight: boldCpl ? 700 : 600 }}>{money(w.cpl)}</strong></span>
+      <span><span style={MUTED}>· </span>{num(w.hyrosLeads)}<span style={MUTED}> leads</span></span>
+      <span><span style={MUTED}>· </span>{money(w.spend)}</span>
+    </span>
+  );
+}
+
+function StatBlocks({ windows }) {
+  return (
+    <span data-testid="stat-blocks" style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+      {WINDOWS.map(([label, key]) => <StatBlock key={key} label={label} windowKey={key} windows={windows} boldCpl={key === 'd3'} />)}
+    </span>
+  );
+}
+
+// Facebook lead data to the right of the stat blocks: TX/FL FB CC leads and CPL per window, the CA
+// "website leads only — not used for decisions" label, "—" for other states. Display only.
+function FbBlock({ row, isAd = false }) {
+  const box = { display: 'inline-flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap', whiteSpace: 'nowrap', color: '#93c5fd' };
   if (isWebsiteLeadsOnly(row.state) || isWebsiteLeadsOnly(row.fbcc?.state)) {
-    return <td colSpan={FBCC_KEYS.length * 2} data-testid="fbcc-ca-wlo" style={{ ...FBCC_TD, textAlign: 'center' }}><WebsiteLeadsOnlyLabel /></td>;
+    return <span data-testid="fb-block" data-kind="ca-wlo" style={box}><WebsiteLeadsOnlyLabel /></span>;
   }
+  const tag = isAd ? null : fbccTag(row);
   return (
-    <>
-      {FBCC_KEYS.map(key => <td key={`l${key}`} style={FBCC_TD} title={FBCC_NOTE}>{fbccCell(row, key) ? num(fbccCell(row, key).leads) : '—'}</td>)}
-      {FBCC_KEYS.map(key => <td key={`c${key}`} style={FBCC_TD} title={FBCC_NOTE}>{fbccCell(row, key) ? money(fbccCell(row, key).cpl) : '—'}</td>)}
-    </>
-  );
-}
-const FBCC_KEYS = ['d5', 'd3', 'd30'];
-const FBCC_TD = { padding: 6, borderBottom: '1px solid var(--border)', color: '#93c5fd' };
-
-function AdsetTableHead({ onSort }) {
-  return (
-    <thead>
-      <tr>
-        {[
-          ['name', 'Ad set'], ['action', 'Action'],
-          ['cpl5', 'CPL 5D'], ['cpl3', 'CPL 3D'], ['cpl30', 'CPL 30D'],
-          ['leads5', 'Hyros leads 5D'], ['leads3', 'Hyros leads 3D'], ['meta', 'Meta leads 3D'], ['leads30', 'Hyros leads 30D'],
-          ['fbccLeads5', 'FB CC leads 5D'], ['fbccLeads3', 'FB CC leads 3D'], ['fbccLeads30', 'FB CC leads 30D'],
-          ['fbccCpl5', 'FB CC CPL 5D'], ['fbccCpl3', 'FB CC CPL 3D'], ['fbccCpl30', 'FB CC CPL 30D'],
-          ['spend5', 'Spend 5D'], ['spend3', 'Spend 3D'], ['spend30', 'Spend 30D'],
-          ['cpm', 'CPM'], ['cpulc', 'Cost / unique click'], ['hyrosRevenue', 'Hyros revenue'],
-          ['velocity', 'Velocity'], ['ctrDecay', 'CTR decay'], ['hookRate', 'Hook rate'], ['state', 'State'],
-        ].map(([key, label]) => (
-          <th key={key} style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)', whiteSpace: 'nowrap', cursor: 'pointer' }}
-            onClick={() => onSort(key)}>{label}</th>
-        ))}
-        <th style={{ textAlign: 'left', padding: 6, borderBottom: '1px solid var(--border)' }}>First 12h</th>
-      </tr>
-    </thead>
+    <span data-testid="fb-block" style={box} title={FBCC_NOTE}>
+      <span style={{ fontWeight: 600 }}>FB CC</span>
+      {WINDOWS.map(([label, key]) => {
+        const cell = isAd ? null : fbccCell(row, key);
+        return (
+          <span key={key} data-testid="fb-window" data-window={key}>
+            <span style={MUTED}>{label} </span>{cell ? num(cell.leads) : '—'}<span style={MUTED}> leads · </span>{cell ? money(cell.cpl) : '—'}
+          </span>
+        );
+      })}
+      {tag && tag.text !== WEBSITE_LEADS_ONLY_LABEL && <span data-testid="fbcc-tag" title={tag.title} style={{ color: tag.tone === 'ok' ? '#93c5fd' : 'var(--text-muted)', fontSize: 11 }}>{tag.text}</span>}
+    </span>
   );
 }
 
-// One campaign's ad set table. Same columns and row order as the old flat list.
-export function AdsetTable({ rows, open, onToggle, onSort, hyros = null }) {
+// The remaining old columns, compact: label + value, same formats.
+function ExtraStats({ items }) {
   return (
-    <div style={{ overflowX: 'auto' }}>
+    <span data-testid="extra-stats" style={{ display: 'inline-flex', gap: 10, flexWrap: 'wrap', whiteSpace: 'nowrap', fontSize: 11 }}>
+      {items.map(([label, value]) => <span key={label}><span style={MUTED}>{label} </span>{value}</span>)}
+    </span>
+  );
+}
+
+// One campaign's ad set list. Layout only: each ad set (and expanded ad) is one row with the name on
+// top, the 5D/3D/30D stat blocks under it, the FB data to their right, and the action on the right.
+export function AdsetTable({ rows, open, onToggle, hyros = null }) {
+  return (
+    <div>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-        <AdsetTableHead onSort={onSort} />
         <tbody>
-          {rows.map(row => (
-            <Fragment key={row.id}>
-              <tr onClick={() => onToggle(row.id)} style={{ cursor: 'pointer' }}>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>
-                  <WithFeedbackMenu row={row}><div>{row.name}</div></WithFeedbackMenu>
-                  <div style={{ color: 'var(--text-muted)' }}>{row.campaignName}{row.alreadyOff ? ' · already off' : ''}{row.leadMismatch ? ' · lead mismatch' : ''}{rowPartial(row, hyros) ? <span style={{ color: '#f59e0b' }}> · Hyros partial</span> : null}</div>
-                  {fbccTag(row) && <div data-testid="fbcc-tag" title={fbccTag(row).title} style={{ color: fbccTag(row).tone === 'ok' ? '#93c5fd' : 'var(--text-muted)', fontSize: 11 }}>{fbccTag(row).text}</div>}
-                </td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} title={row.reason}><Chip action={row.action} provisional={rowPartial(row, hyros)} /></td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.cpl)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)', fontWeight: 700 }}>{money(row.windows?.d3?.cpl)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.cpl)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d5?.hyrosLeads)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.hyrosLeads)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d3?.metaLeads)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(row.windows?.d30?.hyrosLeads)}</td>
-                <FbccAdsetCells row={row} />
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d5?.spend)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d3?.spend)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.windows?.d30?.spend)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.cpm)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.cpulc)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(row.hyrosRevenue)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.velocity == null ? '—' : `${money(row.velocity)}/h`}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.ctrDecay == null ? '—' : row.ctrDecay.toFixed(2)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{pct(row.hookRate)}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{row.state || '—'}</td>
-                <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}><MvaSparkline points={row.sparkline} /></td>
-              </tr>
-              {open.has(row.id) && (row.ads || []).map(ad => (
-                <tr key={ad.id} style={{ background: 'rgba(255,255,255,0.02)' }}>
-                  <td style={{ padding: '6px 6px 6px 18px', borderBottom: '1px solid var(--border)' }}>
-                    <WithFeedbackMenu row={row} ad={ad}>
-                      {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}
-                    </WithFeedbackMenu>
-                    {ad.leadMismatch ? <div style={{ color: '#f59e0b' }}>Meta leads {num(ad.windows?.d3?.metaLeads)} vs Hyros leads {num(ad.windows?.d3?.hyrosLeads)} · revenue {money(ad.hyrosRevenue)}</div> : null}
+          {rows.map(row => {
+            const partial = rowPartial(row, hyros);
+            return (
+              <Fragment key={row.id}>
+                <tr data-testid="adset-row" onClick={() => onToggle(row.id)} style={{ cursor: 'pointer' }}>
+                  <td style={ROW_TD}>
+                    {/* Line 1: name on top, then the other old columns, the action, the feedback menu and the sparkline. */}
+                    <div data-testid="row-line-name" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <div data-testid="row-name" style={{ fontWeight: 600, flex: '1 1 auto', minWidth: 0 }}>
+                        {row.name}
+                        {row.alreadyOff ? <span style={{ ...MUTED, fontWeight: 400 }}> · already off</span> : null}
+                        {row.leadMismatch ? <span style={{ ...MUTED, fontWeight: 400 }}> · lead mismatch</span> : null}
+                        {partial ? <span style={{ color: '#f59e0b', fontWeight: 400 }}> · Hyros partial</span> : null}
+                      </div>
+                      <ExtraStats items={[
+                        ['Meta leads 3D', num(row.windows?.d3?.metaLeads)],
+                        ['CPM', money(row.cpm)],
+                        ['Cost / unique click', money(row.cpulc)],
+                        ['Hyros revenue', money(row.hyrosRevenue)],
+                        ['Velocity', row.velocity == null ? '—' : `${money(row.velocity)}/h`],
+                        ['CTR decay', row.ctrDecay == null ? '—' : row.ctrDecay.toFixed(2)],
+                        ['Hook rate', pct(row.hookRate)],
+                        ['State', row.state || '—'],
+                      ]} />
+                      <div data-testid="row-action" title={row.reason} style={{ flex: '0 0 auto', fontSize: 13, minWidth: 44, textAlign: 'right' }}>
+                        <Chip action={row.action} provisional={partial} />
+                      </div>
+                      <AdFeedbackMenu row={row} />
+                      <div data-testid="row-spark" style={{ flex: '0 0 auto' }} title="First 12h"><MvaSparkline points={row.sparkline} /></div>
+                    </div>
+                    {/* Line 2: 5D / 3D / 30D stat blocks, then the FB lead data to their right. */}
+                    <div data-testid="row-line-stats" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginTop: 3 }}>
+                      <StatBlocks windows={row.windows} />
+                      <FbBlock row={row} />
+                    </div>
                   </td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }} />
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.cpl)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpl)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.cpl)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d5?.hyrosLeads)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.hyrosLeads)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d3?.metaLeads)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{num(ad.windows?.d30?.hyrosLeads)}</td>
-                  {isWebsiteLeadsOnly(row.state)
-                    ? <td colSpan={FBCC_KEYS.length * 2} data-testid="fbcc-ca-wlo" style={{ ...FBCC_TD, textAlign: 'center' }}><WebsiteLeadsOnlyLabel /></td>
-                    : [...FBCC_KEYS, ...FBCC_KEYS].map((key, index) => <td key={`f${index}`} style={FBCC_TD}>—</td>)}
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d5?.spend)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.spend)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d30?.spend)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpm)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.windows?.d3?.cpulc)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{money(ad.hyrosRevenue)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>—</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{ad.ctrDecay == null ? '—' : ad.ctrDecay.toFixed(2)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{pct(ad.hookRate)}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}>{ad.state || row.state || '—'}</td>
-                  <td style={{ padding: 6, borderBottom: '1px solid var(--border)' }}><MvaSparkline points={ad.sparkline} /></td>
                 </tr>
-              ))}
-            </Fragment>
-          ))}
+                {open.has(row.id) && (row.ads || []).map(ad => (
+                  <tr key={ad.id} data-testid="ad-row" style={{ background: 'rgba(255,255,255,0.02)' }}>
+                    <td style={{ ...ROW_TD, paddingLeft: 26 }}>
+                      <div data-testid="row-line-name" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <div data-testid="row-name" style={{ flex: '1 1 auto', minWidth: 0 }}>
+                          {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}
+                        </div>
+                        <ExtraStats items={[
+                          ['Meta leads 3D', num(ad.windows?.d3?.metaLeads)],
+                          ['CPM', money(ad.windows?.d3?.cpm)],
+                          ['Cost / unique click', money(ad.windows?.d3?.cpulc)],
+                          ['Hyros revenue', money(ad.hyrosRevenue)],
+                          ['CTR decay', ad.ctrDecay == null ? '—' : ad.ctrDecay.toFixed(2)],
+                          ['Hook rate', pct(ad.hookRate)],
+                          ['State', ad.state || row.state || '—'],
+                        ]} />
+                        <AdFeedbackMenu row={row} ad={ad} />
+                        <div style={{ flex: '0 0 auto' }} title="First 12h"><MvaSparkline points={ad.sparkline} /></div>
+                      </div>
+                      {ad.leadMismatch ? <div style={{ color: '#f59e0b' }}>Meta leads {num(ad.windows?.d3?.metaLeads)} vs Hyros leads {num(ad.windows?.d3?.hyrosLeads)} · revenue {money(ad.hyrosRevenue)}</div> : null}
+                      <div data-testid="row-line-stats" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginTop: 3 }}>
+                        <StatBlocks windows={ad.windows} />
+                        <FbBlock row={row} isAd />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </Fragment>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -493,7 +546,6 @@ export function MvaAdsBotView() {
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const changeSort = (key) => setSort(current => ({ key, dir: current.key === key ? -current.dir : 1 }));
 
   return (
     <div style={{ padding: 20, minWidth: 0 }}>
@@ -559,6 +611,7 @@ export function MvaAdsBotView() {
             background: actions.has(action) ? 'var(--surface)' : 'transparent', color: 'var(--text)',
           }}>{action}</button>
         ))}
+        <SortControl sort={sort} onSort={key => setSort({ key, dir: 1 })} onDir={() => setSort(current => ({ ...current, dir: -current.dir }))} />
       </div>
 
       {(doc?.baselineFlags || []).length > 0 && (
@@ -621,7 +674,7 @@ export function MvaAdsBotView() {
                   </div>
                 );
               })()}
-              <AdsetTable rows={campaign.rows} onSort={changeSort} open={open} onToggle={toggleRow} hyros={hyros} />
+              <AdsetTable rows={campaign.rows} open={open} onToggle={toggleRow} hyros={hyros} />
             </section>
           ))}
         </section>
