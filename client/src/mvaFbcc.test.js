@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { FBCC_NOTE, fbccCell, fbccStateCell, fbccTag } from './mvaFbcc.js';
+import { FBCC_NOTE, WEBSITE_LEADS_ONLY_LABEL, fbccCell, fbccStateCell, fbccTag, isWebsiteLeadsOnly } from './mvaFbcc.js';
 
 const tx = { state: 'TX', fbcc: { state: 'TX', available: true, conversion: 'Custom conversion: tx', resultType: 'custom', windows: { d3: { leads: 4, spend: 1000, cpl: 250 }, d5: { leads: 0, spend: 50, cpl: null }, d30: null } } };
 
@@ -18,7 +18,7 @@ test('FB CC cells show for TX/FL/CA only, "—" otherwise', () => {
 
 test('result-type tag: custom conversion, or Website lead (not used)', () => {
   assert.equal(fbccTag(tx).text, 'Custom conversion: tx');
-  assert.equal(fbccTag({ fbcc: { state: 'CA', resultType: 'website_lead', available: false } }).text, 'Website lead (not used)');
+  assert.equal(fbccTag({ fbcc: { state: 'CA', resultType: 'website_lead', available: false } }).text, WEBSITE_LEADS_ONLY_LABEL, 'CA: website leads only');
   assert.equal(fbccTag({ fbcc: { state: null, resultType: 'website_lead' } }).text, 'Website lead (not used)');
   assert.equal(fbccTag({ fbcc: { state: null, resultType: 'custom' } }), null);
 });
@@ -35,4 +35,15 @@ test('the page shows the display-only header note and never uses FB CC for the a
   assert.match(FBCC_NOTE, /display-only/);
   assert.ok(src.includes('data-testid="fbcc-note"'));
   assert.ok(!/action=\{[^}]*fbcc/i.test(src), 'the Chip action never comes from fbcc');
+});
+
+test('CA is website-leads-only: label text is exact and CA never yields an FB cell', () => {
+  assert.equal(WEBSITE_LEADS_ONLY_LABEL, 'website leads only \u2014 not used for decisions');
+  assert.equal(isWebsiteLeadsOnly('CA'), true);
+  assert.equal(isWebsiteLeadsOnly('TX'), false);
+  // Even a dashboard that marks CA as available with counts gives no FB cell.
+  const ca = { state: 'CA', fbcc: { state: 'CA', available: true, windows: { d3: { leads: 4, spend: 800, cpl: 200 } } } };
+  for (const key of ['d5', 'd3', 'd30']) assert.equal(fbccCell(ca, key), null);
+  const doc = { stateTotals: { fbcc: { CA: { available: true, windows: { d3: { leads: 9, cpl: 300 } } } } } };
+  assert.equal(fbccStateCell(doc, 'CA', 'd3'), null);
 });

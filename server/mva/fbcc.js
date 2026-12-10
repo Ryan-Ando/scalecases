@@ -1,4 +1,7 @@
-// Facebook custom-conversion ("FB CC") leads: a second, DISPLAY-ONLY lead source for TX, FL and CA.
+// Facebook custom-conversion ("FB CC") leads: a second, DISPLAY-ONLY lead source for TX and FL.
+// CA is website-leads-only (Levi, Dec 10, 2026, 1:42 PM PT): CA has no Facebook custom conversion,
+// only FB Website Leads, which are untrusted. CA never gets an FB count or CPL; its FB CC cells
+// carry the label "website leads only — not used for decisions" instead.
 //
 // Levi trusts Facebook's per-state custom conversion for these three states and has zero trust in
 // Facebook "Website Leads" (offsite_conversion.fb_pixel_lead / "lead" / onsite_web_lead results).
@@ -18,9 +21,9 @@
 //     /api/facebook/daily pull): 201 TX ad sets (Zemsky act_...1709) used
 //     fb_pixel_custom.tx, 88 FL ad sets (B2C PPL act_...2560) used fb_pixel_custom.fl.
 //   * CA (Accident Connect act_...8242): all 115 CA ad sets optimize for Website Leads
-//     (actions:offsite_conversion.fb_pixel_lead). The CA rule below follows the same naming
-//     (fb_pixel_custom.ca); if Meta reports no such conversion for the account, CA shows "—" and
-//     the note says so. It is never replaced by Website Leads.
+//     (actions:offsite_conversion.fb_pixel_lead). Levi confirmed CA is website-leads-only: it has
+//     no custom conversion. CA is listed with mode 'website-leads-only' and no action types, so even
+//     if Meta ever reported a CA custom conversion it would not be counted or shown.
 //   * GET /act_<id>/customconversions returned no custom-conversion objects (offsite_conversion.custom.<id>)
 //     for these accounts in the Dec 6 audit, so there are no numeric IDs to pin. If one is created
 //     later, add its "offsite_conversion.custom.<id>" to actionTypes.
@@ -29,8 +32,12 @@ import { extractState } from './creatives.js';
 export const FBCC_STATES = {
   TX: { account: 'act_758516163121709', accountName: 'Zemsky', name: 'tx', actionTypes: ['offsite_conversion.fb_pixel_custom.tx'], verified: true },
   FL: { account: 'act_1125965718442560', accountName: 'B2C PPL', name: 'fl', actionTypes: ['offsite_conversion.fb_pixel_custom.fl'], verified: true },
-  CA: { account: 'act_398928359758242', accountName: 'Accident Connect', name: 'ca', actionTypes: ['offsite_conversion.fb_pixel_custom.ca'], verified: false },
+  CA: { account: 'act_398928359758242', accountName: 'Accident Connect', name: 'ca', actionTypes: [], mode: 'website-leads-only', verified: false },
 };
+
+// Exact label shown on CA rows (Levi, Dec 10, 2026).
+export const WEBSITE_LEADS_ONLY_LABEL = 'website leads only — not used for decisions';
+export const isWebsiteLeadsOnly = (state) => FBCC_STATES[state]?.mode === 'website-leads-only';
 
 export const FBCC_WINDOWS = ['d5', 'd3', 'd30'];
 export const FBCC_NOTE = 'FB custom-conversion leads are display-only context; Kill/Watch/Keep uses Hyros only.';
@@ -97,6 +104,7 @@ export function attachFbcc(dashboard, { adsets = [], totals = null } = {}) {
   const rawById = new Map(adsets.map(adset => [adset.id, adset.fbccRaw || null]));
   const available = {};
   for (const [state, cfg] of Object.entries(FBCC_STATES)) {
+    if (isWebsiteLeadsOnly(state)) { available[state] = false; continue; }
     available[state] = adsets.some(adset => adset.fbccRaw && FBCC_WINDOWS.some(key => reported(adset.fbccRaw[key]?.counts, cfg)))
       || (totals?.campaigns || []).some(row => row.conversions && FBCC_WINDOWS.some(key => reported(row.conversions[key], cfg)));
   }
@@ -105,13 +113,16 @@ export function attachFbcc(dashboard, { adsets = [], totals = null } = {}) {
     const indicator = raw ? (raw.d3?.indicator || raw.d5?.indicator || raw.d30?.indicator || null) : null;
     const result = resultTypeOf(indicator);
     const cfg = FBCC_STATES[row.state];
+    const wlo = Boolean(cfg) && isWebsiteLeadsOnly(row.state);
     const fbcc = {
       state: cfg ? row.state : null,
-      available: Boolean(cfg && available[row.state]),
-      conversion: cfg ? `Custom conversion: ${cfg.name}` : null,
+      available: Boolean(cfg && !wlo && available[row.state]),
+      leadSource: cfg ? (wlo ? 'website-leads-only' : 'custom-conversion') : null,
+      label: wlo ? WEBSITE_LEADS_ONLY_LABEL : null,
+      conversion: cfg && !wlo ? `Custom conversion: ${cfg.name}` : null,
       resultType: result.kind,
       resultIndicator: result.type,
-      tag: result.kind === 'website_lead' ? 'Website lead (not used)' : (cfg ? `Custom conversion: ${cfg.name}` : null),
+      tag: wlo ? WEBSITE_LEADS_ONLY_LABEL : (result.kind === 'website_lead' ? 'Website lead (not used)' : (cfg ? `Custom conversion: ${cfg.name}` : null)),
       windows: {},
     };
     for (const key of FBCC_WINDOWS) {
@@ -125,10 +136,14 @@ export function attachFbcc(dashboard, { adsets = [], totals = null } = {}) {
     for (const [state, cfg] of Object.entries(FBCC_STATES)) {
       const totalsRow = dashboard.stateTotals.states.find(item => item.state === state);
       const haveTotals = Boolean(totals?.campaigns?.some(item => item.conversions));
-      const entry = { state, conversion: `Custom conversion: ${cfg.name}`, available: available[state] && haveTotals, windows: {} };
+      const wlo = isWebsiteLeadsOnly(state);
+      const entry = {
+        state, conversion: wlo ? null : `Custom conversion: ${cfg.name}`, available: !wlo && available[state] && haveTotals,
+        leadSource: wlo ? 'website-leads-only' : 'custom-conversion', label: wlo ? WEBSITE_LEADS_ONLY_LABEL : null, windows: {},
+      };
       for (const key of FBCC_WINDOWS) {
         let leads = 0;
-        for (const campaign of totals?.campaigns || []) {
+        for (const campaign of wlo ? [] : (totals?.campaigns || [])) {
           if (extractState(campaign.name || '') !== state) continue;
           leads += stateCount(campaign.conversions?.[key], cfg);
         }
@@ -142,7 +157,8 @@ export function attachFbcc(dashboard, { adsets = [], totals = null } = {}) {
   dashboard.fbcc = {
     note: FBCC_NOTE,
     states: Object.fromEntries(Object.entries(FBCC_STATES).map(([state, cfg]) => [state, {
-      account: cfg.account, accountName: cfg.accountName, conversion: cfg.name, actionTypes: cfg.actionTypes, available: available[state],
+      account: cfg.account, accountName: cfg.accountName, conversion: isWebsiteLeadsOnly(state) ? null : cfg.name, actionTypes: cfg.actionTypes, available: available[state],
+      leadSource: isWebsiteLeadsOnly(state) ? 'website-leads-only' : 'custom-conversion', label: isWebsiteLeadsOnly(state) ? WEBSITE_LEADS_ONLY_LABEL : null,
     }])),
   };
   return dashboard;
