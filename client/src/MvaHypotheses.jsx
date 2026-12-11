@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { DICTATION_UNSUPPORTED_TOOLTIP, useSpeechToText } from './useSpeechToText.js';
 import { HYPOTHESES_NOTE, applyResolved, countsLine, createHypothesesApi, entryTitle, normalizeList, outcomeLabel, reasonProblem } from './mvaHypotheses.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
@@ -7,6 +8,30 @@ const CELL = { padding: 6, borderBottom: '1px solid var(--border)', verticalAlig
 const WRAP = { ...CELL, whiteSpace: 'normal', overflowWrap: 'anywhere' };
 const TAG = { display: 'inline-block', whiteSpace: 'nowrap', marginLeft: 6, padding: '0 6px', borderRadius: 6, border: '1px solid #f59e0b', color: '#f59e0b', fontSize: 11 };
 const BUTTON = { padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text)', fontSize: 12, cursor: 'pointer' };
+const DICTATE_PULSE = '@keyframes mva-dictate-pulse { 0% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.75); } 100% { opacity: 1; transform: scale(1); } }';
+
+// Mic / dictate toggle shown beside the "Actual reason" input of the Correct form.
+export function DictateButton({ supported, listening, onToggle }) {
+  if (!supported) {
+    return (
+      <button type="button" data-testid="dictate-button" disabled aria-disabled="true" title={DICTATION_UNSUPPORTED_TOOLTIP} aria-label={DICTATION_UNSUPPORTED_TOOLTIP}
+        style={{ ...BUTTON, opacity: 0.5, cursor: 'not-allowed', whiteSpace: 'nowrap' }}>🎙 Dictate</button>
+    );
+  }
+  return (
+    <button type="button" data-testid="dictate-button" onClick={onToggle} aria-pressed={listening}
+      title={listening ? 'Stop dictation' : 'Dictate the reason with your voice'}
+      style={{ ...BUTTON, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 6, ...(listening ? { borderColor: '#ef4444', color: '#fb9292' } : {}) }}>
+      {listening ? (
+        <>
+          <style>{DICTATE_PULSE}</style>
+          <span data-testid="dictate-indicator" aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: '#ef4444', display: 'inline-block', animation: 'mva-dictate-pulse 1s ease-in-out infinite' }} />
+          Listening… Stop
+        </>
+      ) : '🎙 Dictate'}
+    </button>
+  );
+}
 
 // The page footer: always rendered as the last section of the Mva Ads Bot tab. The open list is
 // always expanded; only the resolved library collapses. Never changes any Kill/Watch/Keep call.
@@ -19,6 +44,12 @@ export default function MvaHypotheses({ api, initial = null }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(null);
   const [showResolved, setShowResolved] = useState(false);
+  const textRef = useRef('');
+  textRef.current = text;
+  const dictation = useSpeechToText({ getValue: () => textRef.current, onChange: next => { textRef.current = next; setText(next); }, maxLength: 500 });
+  const stopDictation = dictation.stop;
+  // Closing the Correct form (Cancel, Save, or opening another row) always releases the mic.
+  useEffect(() => { if (editing === null) stopDictation(); }, [editing, stopDictation]);
 
   async function load() {
     try {
@@ -37,10 +68,13 @@ export default function MvaHypotheses({ api, initial = null }) {
   }, []);
 
   async function act(entry, kind) {
-    if (kind === 'correct' && reasonProblem(text)) return;
+    // Stop first so words still being heard (interim) are committed before the reason is read.
+    dictation.stop();
+    const reason = kind === 'correct' ? textRef.current : text;
+    if (kind === 'correct' && reasonProblem(reason)) return;
     setBusy(entry.id);
     try {
-      const body = kind === 'approve' ? await client.approve(entry.id) : await client.correct(entry.id, text);
+      const body = kind === 'approve' ? await client.approve(entry.id) : await client.correct(entry.id, reason);
       setList(current => applyResolved(current, body.entry));
       setEditing(null);
       setText('');
@@ -82,16 +116,25 @@ export default function MvaHypotheses({ api, initial = null }) {
                   <td style={{ ...CELL, whiteSpace: 'nowrap' }}>{entry.detectedAtPt}</td>
                   <td style={{ ...CELL, whiteSpace: 'nowrap' }}>
                     {editing === entry.id ? (
+                      <>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-                        <input aria-label="Actual reason" autoFocus value={text} maxLength={500} placeholder="Actual reason" onChange={event => setText(event.target.value)}
+                        <input aria-label="Actual reason" autoFocus value={dictation.listening && dictation.interim ? dictation.preview.slice(0, 500) : text} maxLength={500} placeholder="Actual reason" onChange={event => { textRef.current = event.target.value; setText(event.target.value); }}
                           style={{ padding: '4px 6px', borderRadius: 6, border: '1px solid var(--border)', minWidth: 200, fontSize: 12 }} />
-                        <button type="button" style={BUTTON} disabled={busy === entry.id || Boolean(reasonProblem(text))} onClick={() => act(entry, 'correct')}>Save</button>
-                        <button type="button" style={BUTTON} onClick={() => { setEditing(null); setText(''); }}>Cancel</button>
+                        <DictateButton supported={dictation.supported} listening={dictation.listening} onToggle={dictation.toggle} />
+                        <button type="button" style={BUTTON} disabled={busy === entry.id || Boolean(reasonProblem(dictation.listening && dictation.interim ? dictation.preview : text))} onClick={() => act(entry, 'correct')}>Save</button>
+                        <button type="button" style={BUTTON} onClick={() => { dictation.stop(); setEditing(null); setText(''); }}>Cancel</button>
                       </div>
+                      {dictation.listening && (
+                        <div data-testid="dictate-status" aria-live="polite" style={{ color: '#fb9292', fontSize: 11, marginTop: 4, whiteSpace: 'normal', maxWidth: 360 }}>
+                          Listening…{dictation.interim ? ` “${dictation.interim}”` : ' speak the reason, then click Stop.'}
+                        </div>
+                      )}
+                      {dictation.error && <div role="alert" data-testid="dictate-error" style={{ color: '#fb9292', fontSize: 11, marginTop: 4, whiteSpace: 'normal', maxWidth: 360 }}>{dictation.error}</div>}
+                      </>
                     ) : (
                       <div style={{ display: 'flex', gap: 6 }}>
                         <button type="button" style={{ ...BUTTON, borderColor: '#82d9a2' }} disabled={busy === entry.id} onClick={() => act(entry, 'approve')}>Approve</button>
-                        <button type="button" style={BUTTON} disabled={busy === entry.id} onClick={() => { setEditing(entry.id); setText(''); }}>Correct</button>
+                        <button type="button" style={BUTTON} disabled={busy === entry.id} onClick={() => { dictation.stop(); dictation.clearError(); setEditing(entry.id); setText(''); }}>Correct</button>
                       </div>
                     )}
                   </td>
