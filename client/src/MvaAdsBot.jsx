@@ -103,7 +103,7 @@ export function WebsiteLeadsOnlyLabel({ state = 'CA', inline = false }) {
 const SORT_OPTIONS = [
   ['action', 'Action'], ['name', 'Ad set'],
   ['cpl5', 'CPL 5D'], ['cpl3', 'CPL 3D'], ['cpl30', 'CPL 30D'],
-  ['leads5', 'Hyros leads 5D'], ['leads3', 'Hyros leads 3D'], ['meta', 'Meta leads 3D'], ['leads30', 'Hyros leads 30D'],
+  ['leads5', 'Hyros leads 5D'], ['leads3', 'Hyros leads 3D'], ['leads30', 'Hyros leads 30D'],
   ['fbccLeads5', 'FB CC leads 5D'], ['fbccLeads3', 'FB CC leads 3D'], ['fbccLeads30', 'FB CC leads 30D'],
   ['fbccCpl5', 'FB CC CPL 5D'], ['fbccCpl3', 'FB CC CPL 3D'], ['fbccCpl30', 'FB CC CPL 30D'],
   ['spend5', 'Spend 5D'], ['spend3', 'Spend 3D'], ['spend30', 'Spend 30D'],
@@ -129,6 +129,9 @@ export function SortControl({ sort, onSort, onDir }) {
 
 const ROW_TD = { padding: '4px 8px', borderBottom: '1px solid var(--border)', verticalAlign: 'top' };
 const MUTED = { color: 'var(--text-muted)' };
+// Far-left slot for the action badge; ad rows (no action) keep an empty slot of the same width so names align.
+const ACTION_SLOT_WIDTH = 96;
+const ACTION_SLOT = { flex: '0 0 auto', width: ACTION_SLOT_WIDTH, fontSize: 13 };
 
 // One compact stat block: "5D  CPL $x · N leads · $y". Same money()/num() formats as the old columns.
 // boldCpl keeps the old bold 3D CPL.
@@ -185,8 +188,9 @@ function ExtraStats({ items }) {
   );
 }
 
-// One campaign's ad set list. Layout only: each ad set (and expanded ad) is one row with the name on
-// top, the 5D/3D/30D stat blocks under it, the FB data to their right, and the action on the right.
+// One campaign's ad set list. Layout only: each ad set (and expanded ad) is one row with
+// the action on the far left, then the name; the 5D/3D/30D stat blocks sit under it with the FB data and
+// the other metric items directly beside them.
 export function AdsetTable({ rows, open, onToggle, hyros = null }) {
   return (
     <div>
@@ -198,16 +202,25 @@ export function AdsetTable({ rows, open, onToggle, hyros = null }) {
               <Fragment key={row.id}>
                 <tr data-testid="adset-row" onClick={() => onToggle(row.id)} style={{ cursor: 'pointer' }}>
                   <td style={ROW_TD}>
-                    {/* Line 1: name on top, then the other old columns, the action, the feedback menu and the sparkline. */}
+                    {/* Line 1: the action (far left), then the name, the feedback menu and the sparkline. */}
                     <div data-testid="row-line-name" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <div data-testid="row-action" title={row.reason} style={ACTION_SLOT}>
+                        <Chip action={row.action} provisional={partial} />
+                      </div>
                       <div data-testid="row-name" style={{ fontWeight: 600, flex: '1 1 auto', minWidth: 0 }}>
                         {row.name}
                         {row.alreadyOff ? <span style={{ ...MUTED, fontWeight: 400 }}> · already off</span> : null}
                         {row.leadMismatch ? <span style={{ ...MUTED, fontWeight: 400 }}> · lead mismatch</span> : null}
                         {partial ? <span style={{ color: '#f59e0b', fontWeight: 400 }}> · Hyros partial</span> : null}
                       </div>
+                      <AdFeedbackMenu row={row} />
+                      <div data-testid="row-spark" style={{ flex: '0 0 auto' }} title="First 12h"><MvaSparkline points={row.sparkline} /></div>
+                    </div>
+                    {/* Line 2: 5D / 3D / 30D stat blocks, the FB lead data, then the metric items right beside the FB data. */}
+                    <div data-testid="row-line-stats" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginTop: 3, paddingLeft: ACTION_SLOT_WIDTH + 12 }}>
+                      <StatBlocks windows={row.windows} />
+                      <FbBlock row={row} />
                       <ExtraStats items={[
-                        ['Meta leads 3D', num(row.windows?.d3?.metaLeads)],
                         ['CPM', money(row.cpm)],
                         ['Cost / unique click', money(row.cpulc)],
                         ['Hyros revenue', money(row.hyrosRevenue)],
@@ -216,16 +229,6 @@ export function AdsetTable({ rows, open, onToggle, hyros = null }) {
                         ['Hook rate', pct(row.hookRate)],
                         ['State', row.state || '—'],
                       ]} />
-                      <div data-testid="row-action" title={row.reason} style={{ flex: '0 0 auto', fontSize: 13, minWidth: 44, textAlign: 'right' }}>
-                        <Chip action={row.action} provisional={partial} />
-                      </div>
-                      <AdFeedbackMenu row={row} />
-                      <div data-testid="row-spark" style={{ flex: '0 0 auto' }} title="First 12h"><MvaSparkline points={row.sparkline} /></div>
-                    </div>
-                    {/* Line 2: 5D / 3D / 30D stat blocks, then the FB lead data to their right. */}
-                    <div data-testid="row-line-stats" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginTop: 3 }}>
-                      <StatBlocks windows={row.windows} />
-                      <FbBlock row={row} />
                     </div>
                   </td>
                 </tr>
@@ -233,11 +236,18 @@ export function AdsetTable({ rows, open, onToggle, hyros = null }) {
                   <tr key={ad.id} data-testid="ad-row" style={{ background: 'rgba(255,255,255,0.02)' }}>
                     <td style={{ ...ROW_TD, paddingLeft: 26 }}>
                       <div data-testid="row-line-name" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <div data-testid="row-action-spacer" aria-hidden="true" style={ACTION_SLOT} />
                         <div data-testid="row-name" style={{ flex: '1 1 auto', minWidth: 0 }}>
                           {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}
                         </div>
+                        <AdFeedbackMenu row={row} ad={ad} />
+                        <div style={{ flex: '0 0 auto' }} title="First 12h"><MvaSparkline points={ad.sparkline} /></div>
+                      </div>
+                      {ad.leadMismatch ? <div style={{ color: '#f59e0b', paddingLeft: ACTION_SLOT_WIDTH + 12 }}>Meta leads {num(ad.windows?.d3?.metaLeads)} vs Hyros leads {num(ad.windows?.d3?.hyrosLeads)} · revenue {money(ad.hyrosRevenue)}</div> : null}
+                      <div data-testid="row-line-stats" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginTop: 3, paddingLeft: ACTION_SLOT_WIDTH + 12 }}>
+                        <StatBlocks windows={ad.windows} />
+                        <FbBlock row={row} isAd />
                         <ExtraStats items={[
-                          ['Meta leads 3D', num(ad.windows?.d3?.metaLeads)],
                           ['CPM', money(ad.windows?.d3?.cpm)],
                           ['Cost / unique click', money(ad.windows?.d3?.cpulc)],
                           ['Hyros revenue', money(ad.hyrosRevenue)],
@@ -245,13 +255,6 @@ export function AdsetTable({ rows, open, onToggle, hyros = null }) {
                           ['Hook rate', pct(ad.hookRate)],
                           ['State', ad.state || row.state || '—'],
                         ]} />
-                        <AdFeedbackMenu row={row} ad={ad} />
-                        <div style={{ flex: '0 0 auto' }} title="First 12h"><MvaSparkline points={ad.sparkline} /></div>
-                      </div>
-                      {ad.leadMismatch ? <div style={{ color: '#f59e0b' }}>Meta leads {num(ad.windows?.d3?.metaLeads)} vs Hyros leads {num(ad.windows?.d3?.hyrosLeads)} · revenue {money(ad.hyrosRevenue)}</div> : null}
-                      <div data-testid="row-line-stats" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginTop: 3 }}>
-                        <StatBlocks windows={ad.windows} />
-                        <FbBlock row={row} isAd />
                       </div>
                     </td>
                   </tr>

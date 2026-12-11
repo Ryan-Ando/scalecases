@@ -66,8 +66,9 @@ test('ad set row: no campaign line; name on top; 5D, 3D, 30D blocks in order; FB
   const fbText = row.slice(fb);
   assert.ok(fbText.includes('>5<') && fbText.includes('$200'));
   // Other fields still present with the same values; action and reason tooltip.
-  for (const label of ['Meta leads 3D', 'CPM', 'Cost / unique click', 'Hyros revenue', 'Velocity', 'CTR decay', 'Hook rate', 'State']) assert.ok(row.includes(label), label);
+  for (const label of ['CPM', 'Cost / unique click', 'Hyros revenue', 'Velocity', 'CTR decay', 'Hook rate', 'State']) assert.ok(row.includes(label), label);
   assert.ok(row.includes('$900'));
+  assert.ok(!row.includes('Meta leads 3D'), 'Meta leads 3D column removed');
   assert.match(row, /data-testid="row-action" title="why text"/);
   assert.ok(row.includes('Watch'));
   assert.match(row, /aria-label="Options for TX set"/);
@@ -90,7 +91,48 @@ test('CA row: the FB block after the stat blocks shows the website-leads-only la
 
 test('compact sort control offers every old column sort key', () => {
   const markup = html(h(SortControl, { sort: { key: 'action', dir: 1 }, onSort() {}, onDir() {} }));
-  for (const key of ['action', 'name', 'cpl5', 'cpl3', 'cpl30', 'leads5', 'leads3', 'meta', 'leads30', 'fbccLeads5', 'fbccLeads3', 'fbccLeads30', 'fbccCpl5', 'fbccCpl3', 'fbccCpl30', 'spend5', 'spend3', 'spend30', 'cpm', 'cpulc', 'hyrosRevenue', 'velocity', 'ctrDecay', 'hookRate', 'state']) {
+  for (const key of ['action', 'name', 'cpl5', 'cpl3', 'cpl30', 'leads5', 'leads3', 'leads30', 'fbccLeads5', 'fbccLeads3', 'fbccLeads30', 'fbccCpl5', 'fbccCpl3', 'fbccCpl30', 'spend5', 'spend3', 'spend30', 'cpm', 'cpulc', 'hyrosRevenue', 'velocity', 'ctrDecay', 'hookRate', 'state']) {
     assert.ok(markup.includes(`value="${key}"`), key);
   }
+});
+
+test('Dec 11 layout: action first, MetaLeads 3D gone, the metric items sit directly after the FB 5D/3D/30D block', () => {
+  const markup = html(h(AdsetTable, { rows: [tx, ca], open: new Set(['tx1']), onToggle() {} }));
+  assert.ok(!markup.includes('Meta leads 3D') && !markup.includes('MetaLeads'), 'Meta leads 3D removed everywhere in the rows');
+  assert.ok(!markup.includes('value="meta"'));
+  const trs = markup.split('<tr').slice(1);
+  const row = trs.find(t => t.includes('data-testid="adset-row"'));
+  // Recommendation badge is the first thing in the row, directly before the ad set name.
+  const action = pos(row, 'data-testid="row-action"'), name = pos(row, 'data-testid="row-name"');
+  assert.ok(pos(row, 'data-testid="row-line-name"') < action && action < name, 'action before name');
+  assert.ok(!row.slice(action, name).includes('data-testid="row-name"'));
+  assert.ok(row.slice(action, name).includes('Watch'), 'badge text sits between row start and the name');
+  assert.ok(pos(row, 'aria-label="Options for TX set"') > name, 'feedback menu stays after the name');
+  // Line 2: 5D, 3D, 30D, FB, then the metric items directly beside the FB block, in order.
+  const fbAt = pos(row, 'data-testid="fb-block"');
+  const extras = pos(row, 'data-testid="extra-stats"');
+  assert.ok(pos(row, 'data-window="d30"') < fbAt && fbAt < extras, 'extra stats directly after the FB block');
+  assert.ok(!row.slice(0, fbAt).includes('data-testid="extra-stats"'), 'no metric items before the FB block');
+  assert.ok(row.slice(extras).indexOf('data-testid="row-line-name"') < 0);
+  const labels = ['CPM', 'Cost / unique click', 'Hyros revenue', 'Velocity', 'CTR decay', 'Hook rate', 'State'];
+  let at = extras;
+  for (const label of labels) { const i = row.indexOf(label, at); assert.ok(i >= 0, label); at = i; }
+  // Nothing else sits between the FB block and the metric items.
+  const between = row.slice(fbAt, extras);
+  assert.ok(!between.includes('stat-block') && !between.includes('row-action'));
+  // Expanded ad rows: empty action slot first, name, FB then metrics.
+  const ad = trs.find(t => t.includes('data-testid="ad-row"'));
+  assert.ok(pos(ad, 'data-testid="row-action-spacer"') < pos(ad, 'data-testid="row-name"'));
+  assert.ok(!ad.includes('Meta leads 3D'));
+  assert.ok(pos(ad, 'data-testid="fb-block"') < pos(ad, 'data-testid="extra-stats"'));
+  // CA keeps the website-leads-only label in the FB block, then the metric items.
+  const caRow = markup.split('<tr').slice(1).find(t => t.includes('>CA set<'));
+  assert.ok(pos(caRow, LABEL) < pos(caRow, 'data-testid="extra-stats"'));
+});
+
+test('campaign grouping and state totals are untouched by the row layout', () => {
+  const src = fs.readFileSync(path.join(here, 'MvaAdsBot.jsx'), 'utf8');
+  assert.ok(src.includes('<AdsetTable rows={campaign.rows}'), 'per-campaign tables still render AdsetTable');
+  assert.ok(src.includes('<StateTotalsTable'), 'state totals table still rendered');
+  for (const name of ['B2C PPL', 'Zemsky', 'Accident Connect']) assert.ok(fs.readFileSync(path.join(here, 'mvaLayout.js'), 'utf8').includes(name) || src.includes(name), name);
 });
