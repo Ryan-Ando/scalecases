@@ -2,22 +2,24 @@ const DAY = 24 * 60 * 60 * 1000;
 const HORIZONS = [['d1', 1], ['d3', 3], ['d7', 7]];
 
 export function outcomeMatches(prediction, outcome) {
+  if (prediction.action === 'Cut 20%') return null; // No validated outcome criterion yet.
   if (!outcome) return false;
   if (prediction.action === 'Kill') {
     const off = /PAUSED|ARCHIVED|DELETED/i.test(outcome.status || '');
     return off || outcome.action === 'Kill';
   }
-  if (prediction.action === 'Scale') {
-    if (prediction.inputs?.goal == null) return outcome.action === 'Scale' || outcome.action === 'Keep';
+  if (prediction.action.startsWith('Scale')) {
+    if (prediction.inputs?.goal == null) return outcome.action.startsWith('Scale') || outcome.action === 'Keep';
     return outcome.cpl3d != null && outcome.cpl3d <= prediction.inputs.goal;
   }
-  if (prediction.action === 'Keep') return outcome.action === 'Keep' || outcome.action === 'Scale';
+  if (prediction.action === 'Keep') return outcome.action === 'Keep' || outcome.action.startsWith('Scale');
   if (prediction.action === 'Watch') return outcome.action !== 'Watch';
   return false;
 }
 
 function inputsOf(row) {
   return {
+    rule: row.rule, proven: row.proven,
     spend3d: row.windows.d3.spend,
     leads3d: row.windows.d3.hyrosLeads,
     cpl3d: row.windows.d3.cpl,
@@ -46,7 +48,7 @@ function outcomeOf(row) {
 
 export function accuracyByAction(calls) {
   const out = {};
-  for (const action of ['Kill', 'Watch', 'Scale', 'Keep']) {
+  for (const action of ['Kill', 'Cut 20%', 'Watch', 'Scale hard', 'Scale', 'Keep']) {
     out[action] = { d1: { resolved: 0, matched: 0, rate: null }, d3: { resolved: 0, matched: 0, rate: null }, d7: { resolved: 0, matched: 0, rate: null } };
   }
   for (const call of calls || []) {
@@ -54,7 +56,7 @@ export function accuracyByAction(calls) {
     if (!bucket) continue;
     for (const [key] of HORIZONS) {
       const slot = call.outcomes?.[key];
-      if (!slot) continue;
+      if (slot?.match == null) continue;
       bucket[key].resolved += 1;
       if (slot.match) bucket[key].matched += 1;
     }
@@ -66,6 +68,26 @@ export function accuracyByAction(calls) {
     }
   }
   return out;
+}
+
+// Report observed outcomes separately from the original action-match metric.
+// An absent ad set has no observed CPL and must not be treated as a success.
+export function branchStudy(calls) {
+  const groups = new Map();
+  for (const call of calls) {
+    if (call.version !== 'v2.6-levi') continue;
+    const key = call.action + ' / ' + call.inputs.rule;
+    if (!groups.has(key)) groups.set(key, { key, calls: 0, observed: 0, onGoal: 0, kills: 0, watches: 0 });
+    const group = groups.get(key);
+    group.calls++;
+    const next = call.outcomes?.d7;
+    if (!next) continue;
+    group.observed++;
+    if (next.cpl3d != null && next.cpl3d <= call.inputs.goal) group.onGoal++;
+    if (next.action === 'Kill') group.kills++;
+    if (next.action === 'Watch') group.watches++;
+  }
+  return [...groups.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
 export function applyAudit(previous, rows, now = new Date()) {
@@ -84,7 +106,7 @@ export function applyAudit(previous, rows, now = new Date()) {
   }
   for (const row of rows) {
     const last = [...calls].reverse().find(call => call.entityId === row.id);
-    if (last && last.action === row.action) continue;
+    if (last && last.action === row.action && last.version === row.version && last.inputs?.rule === row.rule) continue;
     calls.push({
       id: `pred_${row.id}_${at}`,
       entityType: 'adset',
@@ -93,6 +115,7 @@ export function applyAudit(previous, rows, now = new Date()) {
       state: row.state,
       campaignId: row.campaignId,
       predictedAt: now.toISOString(),
+      version: row.version,
       action: row.action,
       inputs: inputsOf(row),
       outcomes: { d1: null, d3: null, d7: null },
@@ -100,5 +123,5 @@ export function applyAudit(previous, rows, now = new Date()) {
   }
   const cutoff = at - 45 * DAY;
   const kept = calls.filter(call => new Date(call.predictedAt).getTime() >= cutoff);
-  return { calls: kept, accuracy: accuracyByAction(kept) };
+  return { calls: kept, study: branchStudy(kept), accuracy: accuracyByAction(kept.filter(call => call.version === rows[0]?.version)) };
 }

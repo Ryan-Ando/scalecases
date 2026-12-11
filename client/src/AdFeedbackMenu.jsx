@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FEEDBACK_MAX, TAGS, buildFeedbackPayload, createFeedbackApi, formatWhen, tagLabel, textProblem } from './adFeedback.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-const ACTION_COLOR = { Kill: '#fb9292', Watch: '#f59e0b', Scale: '#82d9a2', Keep: '#a3afc0' };
+const ACTION_COLOR = { Kill: '#fb9292', 'Cut 20%': '#ff9157', 'Scale hard': '#82d9a2', Watch: '#f59e0b', Scale: '#82d9a2', Keep: '#a3afc0' };
 const PANEL_WIDTH = 360;
 const PANEL_MAX = 460;
 

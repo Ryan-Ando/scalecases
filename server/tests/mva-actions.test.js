@@ -40,24 +40,39 @@ test('config keeps the confirmed flags off and stores the SOP source', () => {
   assert.deepEqual(config.goals, { CA: 300, FL: 150, TX: 400, WA: 350 });
 });
 
-test('3D kill lines follow the state goals and the global floors', () => {
-  assert.equal(evaluate(metrics(250, 0), 'CA', config).action, 'Kill');
-  assert.equal(evaluate(metrics(249, 0), 'CA', config).action, 'Watch');
-  assert.equal(evaluate(metrics(150, 0), 'FL', config).action, 'Kill');
-  assert.ok(evaluate(metrics(150, 0), 'FL', config).killIds.includes('state-zero-leads'));
-  assert.equal(evaluate(metrics(600, 1), 'TX', config).action, 'Kill');
-  assert.equal(evaluate(metrics(599, 1), 'TX', config).action, 'Watch');
-  assert.equal(evaluate(metrics(700, 2), 'CA', config).action, 'Watch');
-  assert.equal(evaluate(metrics(702, 2), 'CA', config).action, 'Kill');
-  assert.equal(evaluate(metrics(900, 3), 'CA', config).action, 'Watch');
-  assert.equal(evaluate(metrics(903, 3), 'CA', config).action, 'Kill');
-  assert.equal(evaluate(metrics(300, 0), 'NV', config).action, 'Kill');
-  assert.equal(evaluate(metrics(299, 0), 'NV', config).action, 'Watch');
-  assert.ok(evaluate(metrics(50, 2, { uniqueClicks: 0 }), 'CA', config).killIds.includes('global-zero-clicks'));
-  assert.ok(evaluate(metrics(80, 4, { cpm: 150 }), 'WA', config).killIds.includes('global-cpm'));
-  assert.equal(evaluate(metrics(200, 1, { cpm: 20 }), 'CA', config).action, 'Scale');
-  assert.notEqual(evaluate(metrics(199, 1, { cpm: 20 }), 'CA', config).action, 'Scale');
-  assert.equal(evaluate(metrics(200, 1, { cpm: 20 }), 'NV', config).action, 'Keep');
+test('v2.6 state lines, grace and advisory metrics', () => {
+  for (const [state, goal] of Object.entries({ ...config.goals, NV: 300 })) {
+    const score = (spend, leads) => evaluate(metrics(spend, leads, { cpm: 800, uniqueClicks: 0 }), state, config).action;
+    assert.equal(score(goal - 50, 0), 'Kill');
+    assert.equal(score(goal - 51, 0), 'Watch');
+    assert.equal(score(goal * 0.6 - 1, 0), 'Keep');
+    assert.equal(score(goal, 1), 'Keep');
+    assert.equal(score(goal + 50, 1), 'Watch');
+    assert.equal(score(goal + 51, 1), 'Kill');
+    assert.equal(score(goal * 1.8, 3), 'Scale hard');
+  }
+});
+
+test('v2.6 confirmation, proven thresholds and morning guard precedence', () => {
+  const w = (spend, hyrosLeads) => ({ spend, hyrosLeads });
+  const score = (spend, leads, extra) => evaluate({ spend, leads, ...extra }, 'CA', config);
+  const proven = { ageDays: 7, d30: w(900, 3) };
+  assert.equal(score(675, 3, proven).action, 'Scale');
+  assert.equal(score(675, 3).action, 'Keep');
+  assert.equal(score(450, 2, { d5: w(675, 3) }).rule, '7b');
+  assert.equal(score(1800, 5, { d5: w(1800, 5), hour: 9, complete: w(0, 0) }).action, 'Cut 20%');
+  assert.equal(score(449, 0, proven).action, 'Watch');
+  assert.equal(score(450, 0, proven).action, 'Kill');
+  assert.equal(score(600, 1, proven).action, 'Watch');
+  assert.equal(score(601, 1, proven).action, 'Kill');
+  assert.equal(score(701, 2, proven).action, 'Kill');
+  assert.equal(score(400, 0, { ...proven, ageDays: 6 }).action, 'Kill');
+  assert.equal(score(450, 0, { ...proven, d5: w(600, 2) }).rule, '4b');
+  assert.equal(score(400, 1, { d5: w(700, 2) }).rule, '3b');
+  assert.equal(score(400, 1, { hour: 12, complete: w(249, 0) }).rule, '5');
+  assert.equal(score(400, 1, { hour: 13, complete: w(249, 0) }).action, 'Kill');
+  assert.match(score(400, 1, { hour: 12 }).reason, /unchecked/);
+  assert.equal(score(400, 1, { hour: 12, complete: w(250, 0) }).action, 'Kill');
 });
 
 test('SOP findings do not change the action', () => {
@@ -98,8 +113,7 @@ test('SOP checkers cover the prior without driving the action', () => {
   const floor = sopFindings(row({ action: 'Kill', killIds: ['state-zero-leads'], cbo: true, status: 'ACTIVE', spend3d: 300 }), {
     activeAfterKills: 4,
   }, config);
-  assert.ok(floor.some(item => item.id === 'SOP-6'));
-  assert.equal(floor[0].action, 'Kill');
+  assert.ok(floor.some(item => item.id === 'SOP-6') === false);
 
   const scale = sopFindings(row({ action: 'Scale', cbo: true, campaignName: 'LSS - CA' }), {
     budget: 400, budgetWindow: 'closed',
@@ -201,4 +215,25 @@ test('SOP-9 Hyros-vs-Meta check skips CA ad sets (website-leads-only); TX still 
   sopFindings(caRow, {}, config);
   assert.equal(JSON.stringify(caRow), before, 'sopFindings does not mutate the row');
   assert.equal(caRow.action, 'Watch');
+});
+
+test('morning reviews use prior PT dates and separate audit versions', () => {
+  const now = new Date('2026-12-11T20:59:00Z');
+  const windows = allWindows(now);
+  assert.deepEqual(windows.complete, { start: '2026-12-08', end: '2026-12-10', days: 3 });
+  const data = { now, windows, config, adsets: [{
+    id: 'a', name: 'a', status: 'ACTIVE', metrics: { d3: { spend: 250 }, complete: { spend: 120 } },
+  }] };
+  const rows = assembleDashboard(data).adsets;
+  assert.equal(rows[0].rule, '5');
+  assert.equal(rows[0].action, 'Watch');
+  const audit = applyAudit({}, rows, now);
+  assert.equal(audit.study[0].observed, 0);
+  const next = assembleDashboard({ ...data, now: new Date('2026-12-11T21:00:00Z') }).adsets;
+  assert.equal(next[0].action, 'Kill');
+  const later = applyAudit(audit, next, new Date('2026-12-18T21:00:00Z'));
+  const watch = later.study.find(g => g.key === 'Watch / 5');
+  assert.equal(watch.observed, 1);
+  assert.equal(watch.kills, 1);
+  assert.equal(watch.onGoal, 0);
 });

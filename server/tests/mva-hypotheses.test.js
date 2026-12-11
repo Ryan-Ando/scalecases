@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'fs';
@@ -10,7 +11,7 @@ import {
 } from '../mva/hypotheses.js';
 import { readJson } from '../mva/store.js';
 
-const HERE = path.dirname(new URL(import.meta.url).pathname);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const T0 = '2026-12-10T15:00:00.000Z';
 const T1 = '2026-12-10T17:00:00.000Z';
 const T2 = '2026-12-10T19:00:00.000Z';

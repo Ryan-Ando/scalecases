@@ -35,7 +35,7 @@ test('each campaign gets its own block and keeps the incoming row order', () => 
   assert.deepEqual(b2c.campaigns.map(campaign => campaign.campaignName), ['Test NC', 'LSS FL 2']);
   const fl = b2c.campaigns[1];
   assert.deepEqual(fl.rows.map(item => item.id), ['c', 'd']);
-  assert.deepEqual(fl.counts, { Kill: 0, Watch: 1, Scale: 0, Keep: 1 });
+  assert.deepEqual(fl.counts, { Kill: 0, 'Cut 20%': 0, 'Scale hard': 0, Watch: 1, Scale: 0, Keep: 1 });
   assert.equal(fl.totals.d3.spend, 200);
   assert.equal(fl.totals.d3.hyrosLeads, 1);
   assert.equal(fl.totals.d3.cpl, 200);

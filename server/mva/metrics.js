@@ -1,3 +1,4 @@
+import { pacificClock } from './time.js';
 import { evaluate, sopFindings, sortRows } from './actions.js';
 import { extractBrand, extractState, creativeKey } from './creatives.js';
 import { baselineMedians, ctrDecay, flagBaseline, summarizeSeries } from './earlyLife.js';
@@ -148,6 +149,8 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
     };
   });
 
+  const hour = pacificClock(now).hour;
+  const prior = windows.complete && creditsForWindow(leads, windows.complete);
   const decisions = adsets.map(adset => {
     const campaign = campaignById.get(adset.campaignId) || {};
     const name = campaign.name || adset.campaignName || '';
@@ -159,28 +162,16 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
       raw.hyrosLeads = adsetCredits(credits[key], adset.id, childIds);
       metrics[key] = derive(raw);
     }
+    const complete = prior && adset.metrics?.complete ? {
+      spend: adset.metrics.complete.spend,
+      hyrosLeads: adsetCredits(prior, adset.id, childIds),
+    } : null;
     const decision = evaluate({
-      spend: metrics.d3.spend,
-      leads: metrics.d3.hyrosLeads,
-      uniqueClicks: adset.metrics?.d3 ? metrics.d3.uniqueClicks : null,
-      impressions: metrics.d3.impressions,
-      cpm: metrics.d3.cpm,
+      spend: metrics.d3.spend, leads: metrics.d3.hyrosLeads,
+      d5: metrics.d5, d30: metrics.d30, complete, hour,
+      ageDays: adset.createdTime ? (now - Date.parse(adset.createdTime)) / 86400000 : null,
     }, state, config);
-    const decision14 = evaluate({
-      spend: metrics.d14.spend,
-      leads: metrics.d14.hyrosLeads,
-      uniqueClicks: adset.metrics?.d14 ? metrics.d14.uniqueClicks : null,
-      impressions: metrics.d14.impressions,
-      cpm: metrics.d14.cpm,
-    }, state, config);
-    const metaWould = evaluate({
-      spend: metrics.d3.spend,
-      leads: metrics.d3.metaLeads,
-      uniqueClicks: adset.metrics?.d3 ? metrics.d3.uniqueClicks : null,
-      impressions: metrics.d3.impressions,
-      cpm: metrics.d3.cpm,
-    }, state, config).action;
-    return { adset, campaign, state, childIds, metrics, decision, decision14, metaWould, name };
+    return { adset, campaign, state, childIds, metrics, decision, name };
   });
 
   const byCampaign = new Map();
@@ -192,9 +183,6 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
   const rows = decisions.map(row => {
     const mates = byCampaign.get(row.adset.campaignId) || [];
     const cbo = Number(row.campaign.dailyBudget) > 0 || Number(row.campaign.lifetimeBudget) > 0;
-    const active = mates.filter(item => (item.adset.effectiveStatus || item.adset.status) === 'ACTIVE');
-    const kills = active.filter(item => item.decision.action === 'Kill');
-    const activeAfterKills = active.length - kills.length;
     const campaignSpend = mates.reduce((sum, item) => sum + item.metrics.d3.spend, 0);
     const topSpend = Math.max(0, ...mates.map(item => item.metrics.d3.spend));
     const moneyCtx = budgetContext(row.campaign, budgetHistory, now, config);
@@ -231,9 +219,7 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
       leads30: row.metrics.d30.hyrosLeads,
       cpl30: row.metrics.d30.cpl,
       metaLeads3d: row.metrics.d3.metaLeads,
-      metaWould: row.metaWould,
       kill3: row.decision.action === 'Kill',
-      kill14: row.decision14.action === 'Kill',
       websiteLeads: row.adset.websiteLeads || 0,
     };
     const isTop = topSpend > 0 && row.metrics.d3.spend === topSpend;
@@ -241,7 +227,6 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
       topSpender: isTop,
       spendShare: campaignSpend > 0 ? row.metrics.d3.spend / campaignSpend : 0,
       campaignSpend,
-      activeAfterKills,
       budget: moneyCtx.budget,
       budgetWindow: moneyCtx.window,
       updatedTime: moneyCtx.updatedTime,
@@ -262,6 +247,9 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
       reason: row.decision.reason,
       killIds: row.decision.killIds,
       goal: row.decision.goal,
+      version: 'v2.6-levi',
+      rule: row.decision.rule,
+      proven: row.decision.proven,
       windows: {
         d5: publicWindow(row.metrics.d5),
         d3: publicWindow(row.metrics.d3),
@@ -276,7 +264,7 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
       ctrDecay: newest?.ctrDecay ?? null,
       sparkline: newest?.sparkline || [],
       leadMismatch: leadGap,
-      scaleCap: row.decision.action === 'Scale' && cbo && moneyCtx.budget
+      scaleCap: row.decision.action.startsWith('Scale') && cbo && moneyCtx.budget
         ? moneyCtx.budget * (1 + config.rules.cbo.maxBudgetChange) : null,
       findings,
       ads: childAds.map(ad => ({
@@ -293,6 +281,7 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
   const baselineFlags = shapedAds.flatMap(ad => ad.baselineFlags.map(flag => ({ ...flag, adId: ad.id, name: ad.name, state: ad.state })));
   return {
     ready: true,
+    ruleVersion: 'v2.6-levi',
     generatedAt: now.toISOString(),
     timezone: config.timezone,
     windows,

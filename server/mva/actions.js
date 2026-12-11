@@ -1,6 +1,6 @@
 import { isWebsiteLeadsOnly } from './fbcc.js';
 
-const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
+const RANK = { Kill: 0, 'Cut 20%': 1, Watch: 2, 'Scale hard': 3, Scale: 4, Keep: 5 };
 
 function num(value) {
   const n = Number(value);
@@ -16,97 +16,49 @@ export function actionRank(action) {
 }
 
 export function evaluate(metrics, state, config) {
-  const goal = state && config.goals[state] != null ? config.goals[state] : null;
-  const spend = num(metrics?.spend);
-  const leads = num(metrics?.leads);
-  const clicks = metrics?.uniqueClicks == null ? null : num(metrics.uniqueClicks);
-  const impressions = num(metrics?.impressions);
-  const cpm = metrics?.cpm == null
-    ? (impressions > 0 ? (spend / impressions) * 1000 : null)
-    : num(metrics.cpm);
-  const cpl = leads > 0 ? spend / leads : null;
-  const global = config.rules.global;
-  const killIds = [];
-  const reasons = [];
+  const goal = config.goals[state] ?? 300;
+  const { spend, leads, d5, d30, complete, ageDays, hour } = metrics;
+  const cpl = leads ? spend / leads : null;
+  const meets = (w, limit) => w?.hyrosLeads > 0 && w.spend <= limit * w.hyrosLeads;
+  const proven = !!(ageDays >= 7 && d30?.hyrosLeads >= 3 && meets(d30, goal));
+  const result = (action, rule, reason) => ({
+    goal, spend, leads, cpl, proven, action, rule,
+    reason: 'Rule ' + rule + ' - ' + reason,
+    killIds: action === 'Kill' ? ['levi-' + rule] : [],
+  });
 
-  if (clicks === 0 && spend >= global.zeroClicksSpend) {
-    killIds.push('global-zero-clicks');
-    reasons.push(`${money(spend)} spent with 0 link clicks`);
-  }
-  if (cpm != null && spend > 0 && cpm >= global.cpmKill) {
-    killIds.push('global-cpm');
-    reasons.push(`CPM ${money(cpm)}`);
-  }
-  if (leads === 0 && spend >= global.zeroLeadsSpend) {
-    killIds.push('global-zero-leads');
-    reasons.push(`${money(spend)} spent with 0 Hyros leads`);
-  }
-  if (goal != null && leads === 0 && config.rules.zeroLeads[state] != null && spend >= config.rules.zeroLeads[state]) {
-    killIds.push('state-zero-leads');
-    reasons.push(`${money(spend)} spent with 0 Hyros leads (${state} line ${money(config.rules.zeroLeads[state])})`);
-  }
-  if (goal != null && leads === 1) {
-    const line = Math.min(config.rules.oneLead.spendMultiple * goal, config.rules.oneLead.spendCap);
-    if (spend >= line) {
-      killIds.push('state-one-lead');
-      reasons.push(`1 Hyros lead and spend ${money(spend)} is at least ${money(line)}`);
+  if (leads && cpl <= goal) {
+    if (leads >= 3 && cpl <= goal * 0.6) return result('Scale hard', '7', '3D CPL at or below 60% of goal');
+    if (leads >= 3 && cpl <= goal * 0.75) {
+      return meets(d30, goal) ? result('Scale', '7', '30D confirms low 3D CPL')
+        : result('Keep', '7', '30D does not confirm scale');
     }
+    if (leads === 2 && cpl <= goal * 0.75 && d5?.hyrosLeads >= 3 && meets(d5, goal * 0.75))
+      return result('Scale', '7b', 'Two leads with 5D confirmation');
+    return result('Keep', '1', '3D CPL meets goal');
   }
-  if (goal != null && leads === 2 && cpl != null && cpl > goal + config.rules.twoLeads.cplBuffer) {
-    killIds.push('state-two-leads');
-    reasons.push(`2 Hyros leads, CPL ${money(cpl)} is above ${money(goal + config.rules.twoLeads.cplBuffer)}`);
-  }
-  if (goal != null && leads >= 3 && cpl != null && cpl > goal) {
-    killIds.push('state-cpl');
-    reasons.push(`${leads} Hyros leads, CPL ${money(cpl)} is above the ${state} goal ${money(goal)}`);
-  }
+  if (leads >= 5 && d5?.hyrosLeads > 0 && !meets(d5, goal))
+    return result('Cut 20%', '2', '5+ leads and both 3D and 5D CPL above goal');
 
-  const base = { goal, cpl, spend, leads, cpm, uniqueClicks: clicks, killIds };
-  if (killIds.length) return { action: 'Kill', reason: reasons.join('; '), ...base };
-
-  const scale = config.scale;
-  if (goal != null && leads >= scale.minLeads && spend >= Math.max(scale.minSpend, global.scaleMinSpend) && cpl != null && cpl <= goal * scale.maxCplRatioOfGoal) {
-    return {
-      action: 'Scale',
-      reason: `3D CPL ${money(cpl)} is under the ${state} goal ${money(goal)} with ${money(spend)} spend`,
-      ...base,
-    };
+  function fails(cost, count) {
+    if (!count) return cost >= (proven ? 1.5 * goal : goal - 50);
+    return cost > count * (proven && count === 1 ? 2 * goal : goal + 50);
   }
-
-  const watch = [];
-  const bands = config.watch;
-  if (clicks === 0 && spend >= global.zeroClicksSpend * bands.spendFractionOfKill && spend < global.zeroClicksSpend) {
-    watch.push(`0 link clicks and ${money(spend)} is toward ${money(global.zeroClicksSpend)}`);
-  }
-  if (cpm != null && spend >= bands.cpmMinSpend && cpm >= global.cpmKill * bands.cpmFractionOfKill && cpm < global.cpmKill) {
-    watch.push(`CPM ${money(cpm)} is toward ${money(global.cpmKill)}`);
-  }
-  if (leads === 0) {
-    const stateLine = goal != null ? config.rules.zeroLeads[state] : null;
-    const line = stateLine != null ? Math.min(stateLine, global.zeroLeadsSpend) : global.zeroLeadsSpend;
-    if (spend >= line * bands.spendFractionOfKill && spend < line) {
-      watch.push(`0 Hyros leads and ${money(spend)} is toward ${money(line)}`);
+  if (fails(spend, leads)) {
+    if (proven && meets(d5, goal)) return result('Watch', '4b', 'Proven with 5D CPL on goal');
+    if (!proven && leads >= 1 && leads <= 2 && meets(d5, goal + 50))
+      return result('Watch', '3b', 'Low lead count with 5D CPL within grace');
+    let reason = (proven ? 'Proven' : 'Unproven') + ', ' + leads + ' leads on ' + money(spend) + ' spend';
+    if (hour < 13) {
+      if (!complete) reason += ' (rule 5 unchecked, complete 3D unavailable)';
+      else if (!fails(complete.spend, complete.hyrosLeads))
+        return result('Watch', '5', 'Morning guard, complete 3D passes');
+      else reason += ' (rule 5, complete 3D also fails)';
     }
+    return result('Kill', proven ? '4' : '3', reason);
   }
-  if (goal != null && leads === 1) {
-    const line = Math.min(config.rules.oneLead.spendMultiple * goal, config.rules.oneLead.spendCap);
-    if (spend >= line * bands.spendFractionOfKill && spend < line) watch.push(`1 Hyros lead and ${money(spend)} is toward ${money(line)}`);
-  }
-  if (goal != null && leads === 2 && cpl != null) {
-    const maxCpl = goal + config.rules.twoLeads.cplBuffer;
-    if (cpl > maxCpl * bands.cplFractionOfKill && cpl <= maxCpl) watch.push(`2 Hyros leads, CPL ${money(cpl)} is toward ${money(maxCpl)}`);
-  }
-  if (goal != null && leads >= 3 && cpl != null && cpl > goal * bands.cplFractionOfKill && cpl <= goal) {
-    watch.push(`${leads} Hyros leads, CPL ${money(cpl)} is toward the goal ${money(goal)}`);
-  }
-  if (watch.length) {
-    return { action: 'Watch', reason: watch.join('; '), ...base };
-  }
-  return {
-    action: 'Keep',
-    reason: goal == null ? 'No state goal, and the global 3D rules are clear' : 'Inside the 3D rules',
-    ...base,
-  };
+  if (leads || spend >= goal * 0.6) return result('Watch', '6', leads ? '3D CPL above goal' : 'Zero leads at 60% or more of goal');
+  return result('Keep', '8', 'Below watch threshold');
 }
 
 function hasRule(config, id) {
@@ -136,12 +88,12 @@ export function sopFindings(row, ctx, config) {
     if (hasRule(config, id)) out.push(finding(row, id, kind, sopSays, text, numbers));
   };
 
-  if (row.action === 'Kill' && spend < 200 && (row.killIds || []).some(id => ['global-zero-clicks', 'global-zero-leads', 'state-zero-leads', 'global-cpm', 'state-one-lead', 'state-two-leads', 'state-cpl'].includes(id))) {
+  if (row.action === 'Kill' && spend < 200 && (row.killIds || []).some(id => ['levi-3', 'levi-4', 'global-zero-clicks', 'global-zero-leads', 'state-zero-leads', 'global-cpm', 'state-one-lead', 'state-two-leads', 'state-cpl'].includes(id))) {
     push('SOP-1', 'disagreement', 'SOP says wait',
       `SOP says wait. ${row.name} is a Kill at ${money(spend)} spend, under the $200 minimum. Rules: ${(row.killIds || []).join(', ')}.`,
       { spend, killIds: row.killIds });
   }
-  if (row.action === 'Scale' && spend < 200) {
+  if (row.action.startsWith('Scale') && spend < 200) {
     push('SOP-1', 'disagreement', 'SOP says wait',
       `SOP says wait. Scale on ${row.name} at ${money(spend)} is under the $200 minimum.`,
       { spend });
@@ -187,13 +139,8 @@ export function sopFindings(row, ctx, config) {
       { cpm3d: row.cpm3d, cpm14: row.cpm14, ctr3d: row.ctr3d, ctr14: row.ctr14, cvr3d: row.cvr3d, cvr14: row.cvr14 });
   }
 
-  if (row.action === 'Kill' && row.cbo && row.status === 'ACTIVE' && ctx?.activeAfterKills < config.rules.cbo.minActiveAdsets) {
-    push('SOP-6', 'disagreement', `keep at least ${config.rules.cbo.minActiveAdsets} active ad sets`,
-      `This Kill on ${row.name} leaves ${ctx.activeAfterKills} active ad sets in the CBO. The floor is ${config.rules.cbo.minActiveAdsets}.`,
-      { activeAfterKills: ctx.activeAfterKills, minimum: config.rules.cbo.minActiveAdsets });
-  }
 
-  if (row.action === 'Scale' && row.cbo) {
+  if (row.action.startsWith('Scale') && row.cbo) {
     const cap = ctx?.budget == null ? null : ctx.budget * (1 + config.rules.cbo.maxBudgetChange);
     const window = ctx?.budgetWindow || 'unknown';
     if (window === 'closed') {
@@ -240,16 +187,8 @@ export function sopFindings(row, ctx, config) {
   return out;
 }
 
-function leadsOf(row) {
-  return row.leads3d ?? row.windows?.d3?.hyrosLeads ?? 0;
-}
-function cplOf(row) {
-  const cpl = row.cpl3d ?? row.windows?.d3?.cpl;
-  return leadsOf(row) > 0 && cpl != null ? cpl : Infinity;
-}
-
 export function sortRows(rows) {
   return rows.slice().sort((a, b) => actionRank(a.action) - actionRank(b.action)
-    || (cplOf(b) - cplOf(a))
+    || (b.windows.d5.spend - a.windows.d5.spend)
     || String(a.name).localeCompare(String(b.name)));
 }

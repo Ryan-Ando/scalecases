@@ -11,8 +11,8 @@ import MvaHypotheses from './MvaHypotheses.jsx';
 import { FBCC_NOTE, WEBSITE_LEADS_ONLY_LABEL, fbccCell, fbccStateCell, fbccTag, isWebsiteLeadsOnly } from './mvaFbcc.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-const RANK = { Kill: 0, Watch: 1, Scale: 2, Keep: 3 };
-const ACTIONS = ['Kill', 'Watch', 'Scale', 'Keep'];
+const RANK = { Kill: 0, 'Cut 20%': 1, Watch: 2, 'Scale hard': 3, Scale: 4, Keep: 5 };
+const ACTIONS = Object.keys(RANK);
 
 function money(value) {
   if (value == null || Number.isNaN(Number(value))) return '—';
@@ -39,7 +39,7 @@ class Boundary extends Component {
 }
 
 function Chip({ action, provisional = false }) {
-  const color = action === 'Kill' ? '#fb9292' : action === 'Watch' ? '#f59e0b' : action === 'Scale' ? '#82d9a2' : '#a3afc0';
+  const color = action === 'Kill' ? '#fb9292' : action === 'Cut 20%' ? '#ff9157' : action === 'Watch' ? '#f59e0b' : action.startsWith('Scale') ? '#82d9a2' : '#a3afc0';
   const label = actionLabel(action, provisional);
   if (label === action) return <strong style={{ color }}>{action}</strong>;
   return (
@@ -521,7 +521,7 @@ export function MvaAdsBotView() {
       const av = value(a);
       const bv = value(b);
       const cmp = typeof av === 'string' ? av.localeCompare(bv) : av - bv;
-      return cmp * sort.dir || String(a.name).localeCompare(String(b.name));
+      return cmp * sort.dir || (sort.key === 'action' && (b.windows.d5.spend - a.windows.d5.spend)) || String(a.name).localeCompare(String(b.name));
     });
   }, [adsets, stateFilter, campaignFilter, actions, sort]);
 
@@ -556,7 +556,7 @@ export function MvaAdsBotView() {
         <div style={{ flex: '1 1 320px', minWidth: 0 }}>
           <h1 style={{ fontSize: 20, marginBottom: 4 }}>Mva Ads Bot</h1>
           <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-            Read only. The action uses the 3-day window. 5-day and 30-day numbers are context. Hyros leads are the cost-per-lead count.
+            Read only. {doc?.ruleVersion || 'Legacy snapshot'} | Hyros leads only. 3D recommendations use 5D and 30D confirmation and a morning check before 1 PM Pacific.
           </div>
           <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div>
         </div>
@@ -596,7 +596,7 @@ export function MvaAdsBotView() {
       )}
       {doc?.rulesConfirmed && (!doc.rulesConfirmed.watch || !doc.rulesConfirmed.scale || !doc.rulesConfirmed.baseline) && (
         <div style={{ border: '1px solid #f59e0b', color: '#f59e0b', borderRadius: 8, padding: '8px 12px', marginBottom: 12, fontSize: 13 }}>
-          Watch, Scale, and the early-life baseline bands are still unconfirmed. They are review labels, not budget changes.
+          Review only. Limit scale steps to 20%. For a CBO, review cuts at campaign level or watch.
         </div>
       )}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -716,8 +716,22 @@ export function MvaAdsBotView() {
             return <div key={action}><Chip action={action} /> day 7 {bucket?.resolved ? `${Math.round(bucket.rate * 100)}% of ${bucket.resolved}` : 'no resolved calls'}</div>;
           })}
         </div>
-        <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>A new call is stored when the action changes. Day 1, day 3, and day 7 outcomes fill in after the fact.</div>
+        <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>A new call is stored when the version, rule or action changes. Day 1, day 3, and day 7 outcomes fill in after the fact.</div>
       </section>
+
+      {!!audit?.study?.length && <details style={{ marginTop: 12 }}>
+        <summary>v2.6 learning lab | Day 7 outcomes</summary>
+        <p>Each row groups calls by action and rule. On goal uses 3D Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
+        <table>
+          <thead><tr>{['Action / rule', 'Calls', 'Observed', 'On goal', 'Watch', 'Kill'].map(label =>
+            <th key={label} style={{ padding: 8 }}>{label}</th>)}</tr></thead>
+          <tbody>{audit.study.map(group => <tr key={group.key}>
+            <th>{group.key}</th>
+            {['calls', 'observed', 'onGoal', 'watches', 'kills'].map(k =>
+              <td key={k} style={{ textAlign: 'center' }}>{group[k]}</td>)}
+          </tr>)}</tbody>
+        </table>
+      </details>}
 
       {/* Page footer, always last: unverified hypotheses about silent changes. Display only. */}
       <MvaHypotheses />

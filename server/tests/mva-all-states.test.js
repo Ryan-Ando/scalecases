@@ -70,7 +70,7 @@ function hashDir(dir) {
     for (const name of fs.readdirSync(d)) {
       const file = path.join(d, name);
       if (fs.statSync(file).isDirectory()) walk(file);
-      else out[path.relative(dir, file)] = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+      else out[path.relative(dir, file).split(path.sep).join('/')] = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
     }
   };
   walk(dir);

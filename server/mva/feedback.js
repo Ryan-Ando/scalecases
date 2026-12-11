@@ -19,7 +19,7 @@ export const MAX_ID = 64;
 export const DEFAULT_LIMIT = 100;
 export const MAX_LIMIT = 500;
 export const TAGS = ['good', 'bad', 'disagree'];
-export const ACTIONS = ['Kill', 'Watch', 'Scale', 'Keep'];
+export const ACTIONS = ['Kill', 'Cut 20%', 'Watch', 'Scale hard', 'Scale', 'Keep'];
 export const METRIC_KEYS = ['spend3d', 'hyrosLeads3d', 'cpl3d', 'cpl5d', 'cpl30d', 'spend30d'];
 
 // ── Store ─────────────────────────────────────────────────────────────────────────────────────

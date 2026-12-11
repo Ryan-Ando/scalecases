@@ -17,6 +17,7 @@ export function windowEndingToday(days, now = new Date()) {
 
 export function allWindows(now = new Date()) {
   return {
+    complete: { start: addDays(isoDatePT(now), -3), end: addDays(isoDatePT(now), -1), days: 3 },
     d3: windowEndingToday(3, now),
     d5: windowEndingToday(5, now),
     d14: windowEndingToday(14, now),

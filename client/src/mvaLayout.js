@@ -51,7 +51,7 @@ export function totalsFor(rows) {
 }
 
 export function actionCounts(rows) {
-  const counts = { Kill: 0, Watch: 0, Scale: 0, Keep: 0 };
+  const counts = { Kill: 0, 'Cut 20%': 0, 'Scale hard': 0, Watch: 0, Scale: 0, Keep: 0 };
   for (const row of rows || []) {
     if (row?.action in counts) counts[row.action] += 1;
   }

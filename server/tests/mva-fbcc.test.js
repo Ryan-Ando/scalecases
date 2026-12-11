@@ -1,3 +1,4 @@
+import os from 'node:os';
 // FB custom-conversion leads are display only: extraction never counts Website Leads, the
 // decisions are byte-identical with and without FB CC data, and no decision module reads fbcc.
 import test from 'node:test';
@@ -42,7 +43,7 @@ function fixture(withFbcc) {
     adsets[2].fbccRaw = { d3: { counts: { 'offsite_conversion.fb_pixel_custom.sc': 9 }, indicator: 'conversions:offsite_conversion.fb_pixel_custom.sc' } };
   }
   return {
-    config: loadConfig({ dir: fs.mkdtempSync('/tmp/mva-fbcc-') }),
+    config: loadConfig({ dir: fs.mkdtempSync(os.tmpdir() + '/mva-fbcc-') }),
     campaigns: [{ id: 'c-tx', name: 'CBO TX', dailyBudget: 1000 }, { id: 'c-ca', name: 'LSS CA' }, { id: 'c-sc', name: 'LSS SC' }],
     adsets,
     ads: [{ id: 'a1', adsetId: 's-tx', campaignId: 'c-tx', name: 'ad', metrics: {} }],

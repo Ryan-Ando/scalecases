@@ -329,7 +329,7 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
       }
       const adsetIds = [...new Set(activeAds.map(row => row.adset_id))];
       const campaignIds = [...new Set(activeAds.map(row => row.campaign_id))];
-      const adsetRows = await lookupIds(client, account, token, adsetIds, 'id,name,status,effective_status,campaign_id,daily_budget,updated_time');
+      const adsetRows = await lookupIds(client, account, token, adsetIds, 'id,name,status,effective_status,campaign_id,daily_budget,created_time,updated_time');
       const campaignRows = await lookupIds(client, account, token, campaignIds, 'id,name,status,effective_status,daily_budget,lifetime_budget,updated_time');
       const localAds = activeAds.map(row => ({
         id: row.id, name: row.name, status: row.effective_status, adsetId: row.adset_id,
@@ -337,7 +337,7 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
         thumbnailUrl: row.creative?.thumbnail_url || null, metrics: {}, accountId: account,
       }));
       const localAdsets = adsetRows.filter(row => row.effective_status === 'ACTIVE').map(row => ({
-        id: row.id, name: row.name, status: row.effective_status, campaignId: row.campaign_id, metrics: {}, accountId: account,
+        id: row.id, name: row.name, status: row.effective_status, campaignId: row.campaign_id, createdTime: row.created_time || null, metrics: {}, accountId: account,
         // For the Hypotheses change log only (budgets, configured status) and the display-only FB CC columns.
         configuredStatus: row.status || null,
         // Ad set lifetime budgets are not read (none exist on these accounts); CBO lifetime budgets are, on the campaign.
