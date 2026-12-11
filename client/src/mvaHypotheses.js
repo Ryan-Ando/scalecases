@@ -5,6 +5,46 @@ export const HYPOTHESES_NOTE = 'Unverified guesses about changes made without a 
 export const MAX_REASON = 500;
 export const CATEGORIES = ['turned off', 'budget cut', 'budget raised', 'other'];
 
+// Unverified-section filter (Levi, Dec 11, 2026): when Levi turned an ad set / ad off and the bot's
+// initial call was already Kill, the two agree and there is nothing to audit, so it is hidden from
+// the unverified list. Turn-offs where the bot said anything else (Keep, Watch, Scale, Scale hard,
+// Cut 20%, ...) or where the bot call is missing stay shown, and so do budget / turn-on / other
+// changes. Display only: nothing is deleted on the server, and the Resolved library is untouched.
+
+// Kinds that take an ad set or ad out of delivery. Campaign pauses (level 'campaign') have no bot
+// call of their own, so they are not treated as "Levi turned an ad off".
+export const TURNED_OFF_KINDS = ['turned_off', 'archived', 'deleted'];
+
+export function isTurnedOffChange(entry) {
+  if (!entry || entry.level === 'campaign') return false;
+  if (entry.kind) return TURNED_OFF_KINDS.includes(entry.kind);
+  // Older rows without `kind`: fall back to the category / label.
+  return entry.category === 'turned off' || entry.label === 'Turned off';
+}
+
+// The bot's initial call stored on the hypothesis: botAction is { action, reason, source } or null
+// (no row for it at that time); a plain string is accepted too.
+export function botCallOf(entry) {
+  const bot = entry?.botAction;
+  if (bot == null) return null;
+  const action = typeof bot === 'string' ? bot : bot.action;
+  return typeof action === 'string' && action.trim() ? action.trim() : null;
+}
+
+// Kill and any Kill variant: 'Kill', 'kill', 'Kill (provisional)', 'Kill (verify)', 'KILL - ...'.
+export function isKillCall(action) {
+  return typeof action === 'string' && /^kill\b/i.test(action.trim());
+}
+
+// Levi turned it off and the bot had already called Kill: agreement, nothing to audit.
+export function isKillAgreement(entry) {
+  return isTurnedOffChange(entry) && isKillCall(botCallOf(entry));
+}
+
+export function filterUnverifiedHypotheses(open) {
+  return (Array.isArray(open) ? open : []).filter(entry => !isKillAgreement(entry));
+}
+
 export function normalizeList(payload) {
   const open = Array.isArray(payload?.open) ? payload.open : [];
   const resolved = Array.isArray(payload?.resolved) ? payload.resolved : [];

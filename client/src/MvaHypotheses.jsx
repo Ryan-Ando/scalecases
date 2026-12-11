@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DICTATION_UNSUPPORTED_TOOLTIP, useSpeechToText } from './useSpeechToText.js';
-import { HYPOTHESES_NOTE, applyResolved, countsLine, createHypothesesApi, entryTitle, normalizeList, outcomeLabel, reasonProblem } from './mvaHypotheses.js';
+import { HYPOTHESES_NOTE, applyResolved, countsLine, createHypothesesApi, entryTitle, filterUnverifiedHypotheses, normalizeList, outcomeLabel, reasonProblem } from './mvaHypotheses.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 const CELL = { padding: 6, borderBottom: '1px solid var(--border)', verticalAlign: 'top' };
@@ -86,14 +86,17 @@ export default function MvaHypotheses({ api, initial = null }) {
     }
   }
 
-  const counts = normalizeList(list).counts;
+  // Unverified list without the Kill agreements (Levi turned it off and the bot had called Kill).
+  // The header count, category counts, rows and empty state all use this filtered list.
+  const openShown = useMemo(() => filterUnverifiedHypotheses(list.open), [list.open]);
+  const counts = normalizeList({ open: openShown, resolved: list.resolved }).counts;
   return (
     <footer data-testid="mva-hypotheses" style={{ marginTop: 24, padding: 12, border: '1px solid var(--border)', borderRadius: 8 }}>
       <h2 style={{ fontSize: 15, marginBottom: 4 }}>Hypotheses (unverified) <span style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 400 }}>{countsLine(counts)}</span></h2>
       <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>{HYPOTHESES_NOTE} Approve confirms a guess; Correct records the real reason. Both move it to the Resolved library.</p>
       {error && <p role="alert" style={{ color: '#fb9292', fontSize: 12, marginBottom: 8 }}>{error}</p>}
-      {loaded && list.open.length === 0 && <p style={{ color: 'var(--text-muted)', fontSize: 12 }}>No open hypotheses.</p>}
-      {list.open.length > 0 && (
+      {loaded && openShown.length === 0 && <p style={{ color: 'var(--text-muted)', fontSize: 12 }}>No open hypotheses.</p>}
+      {openShown.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
           <table data-testid="hypotheses-open" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
             <thead>
@@ -102,7 +105,7 @@ export default function MvaHypotheses({ api, initial = null }) {
               </tr>
             </thead>
             <tbody>
-              {list.open.map(entry => (
+              {openShown.map(entry => (
                 <tr key={entry.id} data-testid="hypothesis-row">
                   <td style={{ ...WRAP, minWidth: 220 }}>
                     <div>{entryTitle(entry)}</div>
