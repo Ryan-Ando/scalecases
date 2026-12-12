@@ -111,3 +111,21 @@
 .mv-recovery > div { overflow:auto; max-height:320px }
 .mv-recovery table { width:100%; white-space:nowrap; border-collapse:collapse }
 .mv-recovery :is(td,th) { text-align:left; padding:7px 12px; border-bottom:1px solid #8899ac44 }
+
+.mh { min-width:0; font-size:13px; line-height:1.5; padding-block:8px 16px }
+.mh h2 { font-size:18px; margin:17px 0 6px }
+.mh h3 { font-size:15px; margin:22px 0 5px }
+.mh p { margin:5px 0 12px; max-width:98ch }
+.mh-picks,.mh-stats { display:flex; gap:8px; overflow:auto; padding-bottom:6px }
+.mh-picks button,.mh-stats > div { background:var(--surface); color:inherit; border:1px solid var(--border); padding:10px 14px; border-radius:10px; text-align:left; flex:1 0 auto; font:inherit }
+.mh-picks button,.mh summary { cursor:pointer }
+.mh-picks button[aria-pressed=true] { border-color:var(--green); background:var(--green-light); color:var(--green-dark) }
+.mh-picks b,.mh-stats strong { display:block; font-size:16px }
+.mh-stats { flex-wrap:wrap }
+.mh-scroll { overflow:auto; max-height:340px; border-radius:9px; border:1px solid var(--border) }
+.mh-scroll table { width:100%; font:inherit; border-collapse:collapse; white-space:nowrap }
+.mh-scroll :is(td,th) { text-align:left; padding:8px 12px; border-bottom:1px solid var(--border) }
+.mh-scroll th { position:sticky; top:0; background:var(--surface); z-index:1 }
+.mh-scroll td:first-child { white-space:normal; min-width:120px; max-width:320px; overflow-wrap:anywhere }
+.mh summary { margin-top:18px; font-weight:600 }
+.mv-root .mh-room { display:block; font-size:12px; color:var(--green-dark); white-space:normal }

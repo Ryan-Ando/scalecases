@@ -1,3 +1,5 @@
+import { health } from './health.js';
+import { research } from './dailyResearch.js';
 import { stateReviews } from './stateReview.js';
 import { advanceStudy, summarize } from './recoveryStudy.js';
 import { addReviewHistory } from './review.js';
@@ -202,6 +204,16 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
       if (final && readyRows.length) {
         const audit = applyAudit(readJson(path.join(root, 'audit.json'), { calls: [] }), readyRows, now);
         writeJson(path.join(root, 'audit.json'), audit);
+      }
+      if (final && hyrosState.complete && stateTotals.complete && !decision.notes.length) {
+        try {
+          dashboard.health=health(dashboard,previousDash,now);
+          const file=path.join(root,'daily-research.json');
+          const {history,report}=research(readJson(file,null),dashboard,readJson(path.join(root,'audit.json'),{}).calls || [],now);
+          writeJson(file,history);
+          dashboard.research=report;
+          console.log('[mva] health ready',JSON.stringify({states:dashboard.health.states.length,replay:Object.keys(report.replay).length,alerts:dashboard.adsets.filter(r=>r.guidance?.urgent).length}));
+        } catch (err) {console.error('[mva] health skipped',publicError(err.message));}
       }
       writeJson(path.join(root, 'dashboard.json'), dashboard);
       return dashboard;

@@ -17,6 +17,12 @@ function group(summary,key) {
 
 function count(g,e) {
   g.n++;
+  if (e.followLeads!=null && e.spend!=null && e.left!=null) {
+    g.costCases=(g.costCases||0)+1;
+    g.extraSpend=(g.extraSpend||0)+e.spend;
+    g.extraLeads=(g.extraLeads||0)+e.followLeads;
+    g.within=(g.within||0)+Number(e.firstSpend!=null && e.firstSpend<=e.left);
+  }
   if (e.arrived) g.arrived++;
   if (e.recovered) g.recovered++;
   if (e.spend != null) { g.spend += e.spend; g.measured++; }
@@ -28,7 +34,7 @@ function count(g,e) {
 // For the early-Kill gate, also compute the upper bound if every edited or
 // unobserved case had recovered. This limits bias from selective pausing.
 export function summarize(episodes, now) {
-  const evidence = {}, groups = {}, excluded = {}, seen = new Set();
+  const economics = {}, evidence = {}, groups = {}, excluded = {}, seen = new Set();
   let pending = 0;
   for (const e of episodes) {
     if (now-e.at > 90*DAY) continue;
@@ -37,6 +43,13 @@ export function summarize(episodes, now) {
     if (['paused','unavailable','no delivery','incomplete'].includes(label))
       excluded[label] = (excluded[label] || 0)+1;
     else count(group(groups,label),e);
+    if (e.followLeads!=null && e.spend!=null && e.proven!=null && ['No detected edit','Budget cut','Budget increase','Creative change','Multiple edits'].includes(label)) {
+      const groupKey=[e.state,e.goal,e.proven?'Proven':'Unproven',e.action,label].join(' / ');
+      const g=economics[groupKey] ||= {n:0,spend:0,leads:0,within:0,recovered:0,goal:e.goal};
+      g.n++;g.spend+=e.spend;g.leads+=e.followLeads;
+      if (e.firstSpend!=null && e.firstSpend<=e.left) g.within++;
+      if (e.recovered) g.recovered++;
+    }
     const id = e.key+'|'+e.id;
     if (!e.key || seen.has(id)) continue;
     seen.add(id);
@@ -48,7 +61,7 @@ export function summarize(episodes, now) {
     const missing = bucket.excluded || 0;
     bucket.upper = upper95(bucket.recovered+missing,bucket.n+missing);
   }
-  return {evidence,groups,excluded,pending};
+  return {evidence,groups,excluded,pending,...(Object.keys(economics).length?{economics}:{})};
 }
 
 const creativeIds = row => (row.ads || []).map(a => a.id).sort().join(',');
@@ -112,6 +125,7 @@ export function advanceStudy(previous,{dashboard, meta, leads, owners, now, chan
     const arrived = (times.get(e.id) || []).some(at => at > e.at && at <= Math.min(t,e.at+DAY));
     if (arrived && !e.firstSeen) { e.firstSeen=t; e.firstSpend=delta; }
     if (age < DAY) continue;
+    e.followLeads=(times.get(e.id)||[]).filter(at=>at>e.at && at<=t).length;
     e.spend=delta;
     e.arrived=arrived;
     e.recovered=arrived && row.windows.d5.cpl != null && row.windows.d5.cpl <= e.goal;
@@ -120,7 +134,7 @@ export function advanceStudy(previous,{dashboard, meta, leads, owners, now, chan
   if (complete) for (const row of rows.values()) {
     if (active.has(row.id) || !['Watch','Cut 20%','Kill'].includes(row.action)) continue;
     if (row.hyrosStatus !== 'ready' || row.rule === 'data') continue;
-    episodes.push({id:row.id,at:t,day,goal:row.goal,state:row.state,key:row.recoveryKey,
+    episodes.push({proven:row.proven,left:row.goal*(row.windows.d5.hyrosLeads+1)-row.windows.d5.spend,id:row.id,at:t,day,goal:row.goal,state:row.state,key:row.recoveryKey,
       action:row.action,rule:row.rule,campaignId:row.campaignId,budget:row.dailyBudget,
       startSpend:metrics.get(row.id)?.today?.spend,ads:creativeIds(row)});
   }

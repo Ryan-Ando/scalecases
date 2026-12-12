@@ -1,3 +1,4 @@
+import { Allowance } from './MvaHealth.jsx';
 
 const usd = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'});
 const cost = value => value == null ? '—' : usd.format(value);
@@ -30,6 +31,7 @@ export default function DecisionWhy({ row, ad, partial }) {
         <p><b>{row.state || 'Default'} goal {cost(row.goal)}</b> · {row.proven ? 'Proven' : 'Unproven'} ad set</p>
         <p>5D · {stats(d5)}<br/>3D · {stats(d3)}</p>
         <p>{row.reason}</p>
+        <Allowance row={row}/>
         {d5?.spend != null && d5.hyrosLeads != null && <p>One more lead at current spend would put 5D CPL at {cost(d5.spend/(d5.hyrosLeads+1))}.</p>}
         {row.recoverySample?.n > 0 && <p>Of {row.recoverySample.n} similar ad sets with no detected edit, {row.recoverySample.arrived} received another lead in 24h and {row.recoverySample.recovered} were back on goal by the next review after 24h.</p>}
         {state && <p>{row.state} · {stateSummary(state)}. {adjusted

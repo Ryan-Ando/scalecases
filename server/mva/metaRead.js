@@ -55,12 +55,14 @@ export function videoViewCount(row) {
 }
 
 export function insightMetrics(row) {
+  const views=row?.actions?.find?.(a=>a.action_type==='landing_page_view')?.value;
   return {
     spend: Number(row?.spend) || 0,
     impressions: Number(row?.impressions) || 0,
     uniqueClicks: row?.unique_inline_link_clicks == null ? null : Number(row.unique_inline_link_clicks) || 0,
     clicks: Number(row?.inline_link_clicks) || 0,
     metaLeads: metaResultCount(row) || 0,
+    landing: views==null ? null : Number(views),
     videoViews: videoViewCount(row),
   };
 }

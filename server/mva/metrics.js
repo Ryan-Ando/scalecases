@@ -20,7 +20,7 @@ function derive(raw = {}) {
   const hyrosLeads = Number(raw.hyrosLeads) || 0;
   const videoViews = raw.videoViews == null ? null : Number(raw.videoViews) || 0;
   return {
-    spend, impressions, uniqueClicks, clicks, metaLeads, hyrosLeads, videoViews,
+    spend, impressions, uniqueClicks, clicks, metaLeads, hyrosLeads, videoViews, landing:raw.landing ?? null,
     cpm: impressions > 0 ? (spend / impressions) * 1000 : null,
     ctr: impressions > 0 ? (clicks / impressions) * 100 : null,
     cpulc: uniqueClicks > 0 ? spend / uniqueClicks : null,
@@ -73,7 +73,7 @@ function budgetContext(campaign, history, now, config) {
 
 function publicWindow(derived) {
   return {
-    spend: derived.spend,
+    spend: derived.spend, clicks:derived.clicks, impressions:derived.impressions, landing:derived.landing,
     hyrosLeads: derived.hyrosLeads,
     metaLeads: derived.metaLeads,
     uniqueClicks: derived.uniqueClicks,
@@ -177,7 +177,7 @@ export function assembleDashboard({ config, reviews = {}, evidence = {}, campaig
     const stateReview = reviews[state];
     const cbo = Number(campaign.dailyBudget) > 0 || Number(campaign.lifetimeBudget) > 0;
     const decision = adjustForState(evaluate(inputs, state, config), inputs, stateReview, campaignTotals[adset.campaignId], cbo, evidence);
-    return { adset, campaign, state, childIds, metrics, decision, stateReview, name };
+    return { adset, campaign, state, childIds, metrics, decision, stateReview, complete, name };
   });
 
   const byCampaign = new Map();
@@ -257,6 +257,7 @@ export function assembleDashboard({ config, reviews = {}, evidence = {}, campaig
       dailyBudget: (cbo ? moneyCtx.budget : row.adset.dailyBudget) || null,
       lifetimeBudget: cbo ? row.campaign.lifetimeBudget || null : null,
       budgetWindow: cbo ? moneyCtx.window : null,
+      todaySpend:row.adset.metrics?.today?.spend ?? null, prior3:row.complete,
       stateReview: row.stateReview,
       recoveryKey: row.decision.recoveryKey, recoverySample: row.decision.sample,
       stateAdjusted: !!row.decision.stateAdjusted,

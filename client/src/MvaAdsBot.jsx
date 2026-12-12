@@ -1,3 +1,4 @@
+import Health, { Research } from './MvaHealth.jsx';
 import RecoveryLab from './MvaRecoveryLab.jsx';
 import DecisionWhy from './MvaDecisionWhy.jsx';
 import ReviewBoard from './MvaReviewBoard.jsx';
@@ -532,7 +533,7 @@ export function MvaAdsBotView() {
           <h1 style={{ fontSize: 20, marginBottom: 4 }}>MVA Ads Bot</h1>
           <small>{status?.schedule?.enabled === false ? 'Scheduler off' : 'Next review ' + nextReview(now)}</small>
           <details><summary>Read only · {doc?.ruleVersion || 'Legacy snapshot'} · Hyros leads only</summary>
-            <p>{doc?.ruleVersion === 'v2.8-state' ? '5D drives recommendations. Weak 3D performance blocks scaling. One extra lead reaching goal usually protects a Watch. See Learning Lab for the early Kill exception. The morning guard runs before 1 PM Pacific.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
+            <p>{doc?.ruleVersion === 'v2.9-health' ? '5D drives recommendations. Weak 3D performance blocks scaling. One extra lead reaching goal usually protects a Watch. See Learning Lab for the early Kill exception. The morning guard runs before 1 PM Pacific.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
             <p>State CPL uses all campaigns across accounts and state-attributed Hyros leads. Earlier cuts require complete 5D totals and at least five state leads.</p>
             <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div></details>
         </div>
@@ -569,7 +570,7 @@ export function MvaAdsBotView() {
         </div>
       )}
       <nav className="mv-tabs" aria-label="MVA sections">
-        {['Dashboard','Changes','State Performance','Learning Lab'].map(label =>
+        {['Dashboard','Changes','State Health','State Performance','Learning Lab'].map(label =>
           <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>
             {label}{label === 'Changes' && ' (' + adsets.filter(r => changes(r).length).length + ')'}
           </button>)}
@@ -579,6 +580,7 @@ export function MvaAdsBotView() {
         hyros={hyros} changing={tab === 'Changes'} DetailRows={AdsetTable}
         sortControl={<SortControl sort={sort} onSort={key => setSort({ key, dir: 1 })} onDir={() => setSort(current => ({ ...current, dir: -current.dir }))} />} />}
 
+      {tab === 'State Health' && <Health doc={doc} />}
       {tab === 'State Performance' && (
       <section style={{ marginTop: 16, padding: 12, border: '1px solid var(--border)', borderRadius: 8 }}>
         <h2 style={{ fontSize: 15, marginBottom: 4 }}>Cost per lead by state</h2>
@@ -614,6 +616,7 @@ export function MvaAdsBotView() {
         </section>
       )}
 
+      <Research doc={doc} />
       <RecoveryLab study={doc?.recoveryStudy} unavailable={doc?.studyUnavailable} />
       <section style={{ marginTop: 16 }}>
         <h2 style={{ fontSize: 15, marginBottom: 6 }}>Self-audit</h2>
@@ -628,7 +631,7 @@ export function MvaAdsBotView() {
 
       {!!audit?.study?.length && <details style={{ marginTop: 12 }}>
         <summary>{audit?.version || 'v2.6'} learning lab | Day 7 outcomes</summary>
-        <p>Each row groups calls by action and rule. On goal uses {audit?.version === 'v2.8-state' ? '5D' : '3D'} Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
+        <p>Each row groups calls by action and rule. On goal uses {audit?.version === 'v2.9-health' ? '5D' : '3D'} Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
         <table>
           <thead><tr>{['Action / rule', 'Calls', 'Observed', 'On goal', 'Watch', 'Kill'].map(label =>
             <th key={label} style={{ padding: 8 }}>{label}</th>)}</tr></thead>

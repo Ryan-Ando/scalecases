@@ -15,7 +15,7 @@ export function actionRank(action) {
   return RANK[action] ?? 9;
 }
 
-export const RULE_VERSION = 'v2.8-state';
+export const RULE_VERSION = 'v2.9-health';
 
 export function evaluate(metrics, state, config) {
   const goal = config.goals[state] ?? 300;
