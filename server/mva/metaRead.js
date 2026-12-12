@@ -308,7 +308,14 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
       const adEdge = await client.paged(activeAdsUrl(account, token), account);
       const activeAds = adEdge.filter(row => row && row.effective_status === 'ACTIVE');
       const adInsights = activeAds.length ? await insightRows(client, account, token, 'ad', windows) : [];
-      const adsetInsights = activeAds.length ? await insightRows(client, account, token, 'adset', windows) : [];
+      // The extra ranges are batched with the existing ad set read. They let
+      // the learning lab measure incremental spend across Pacific midnight.
+      const setWindows = windows.complete && windows.d3 ? {
+        ...windows,
+        today: { start: windows.d3.end, end: windows.d3.end },
+        yesterday: { start: windows.complete.end, end: windows.complete.end },
+      } : windows;
+      const adsetInsights = activeAds.length ? await insightRows(client, account, token, 'adset', setWindows) : [];
       const localAdMetrics = new Map();
       const localAdsetMetrics = new Map();
       for (const row of adInsights) {
@@ -319,7 +326,7 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
       }
       const localFbcc = new Map();
       for (const row of adsetInsights) {
-        const key = windowKey(row, windows);
+        const key = windowKey(row, setWindows);
         if (!key || !row.adset_id) continue;
         if (!localAdsetMetrics.has(row.adset_id)) localAdsetMetrics.set(row.adset_id, {});
         localAdsetMetrics.get(row.adset_id)[key] = insightMetrics(row);

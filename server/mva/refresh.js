@@ -1,3 +1,5 @@
+import { stateReviews } from './stateReview.js';
+import { advanceStudy, summarize } from './recoveryStudy.js';
 import { addReviewHistory } from './review.js';
 import path from 'path';
 import { applyAudit } from './audit.js';
@@ -73,6 +75,16 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
   try {
     const config = loadConfig({ dir: root });
     const windows = allWindows(now);
+    const studyFile = path.join(root, 'recovery-study.json');
+    let previousStudy, study;
+    try {
+      previousStudy = readJson(studyFile, { episodes: [] });
+      study = summarize(previousStudy.episodes, now.getTime());
+    } catch (error) {
+      console.error('[mva] recovery history unavailable:', publicError(error.message));
+      previousStudy = null;
+      study = summarize([], now.getTime());
+    }
     const previousDash = readJson(path.join(root, 'dashboard.json'), null);
     const client = metaClient || createMetaClient({ token: readToken() });
     const metaAccounts = orderAccounts(accounts || selectAccounts(adAccounts(), config.metaAccounts), previousDash);
@@ -147,15 +159,17 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
     let hyrosCalls = 0;
 
     let hyrosState = hyrosSummary({}, { ...(hyrosCache.list || {}), complete: false });
-    const publish = (leadRows, statuses, list) => {
+    const publish = (leadRows, statuses, list, final = false) => {
       hyrosState = hyrosSummary(statuses, list);
+      const stateTotals = computeStateTotals({ totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
       const dashboard = assembleDashboard({
+        reviews: stateReviews(stateTotals, hyrosState, config.goals), evidence: study.evidence, campaignTotals: stateTotals.campaigns,
         config, owners, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, leads: leadRows,
         revenueByAd: {}, early: series, earlyHistory: history, budgetHistory: recentBudgets,
         creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
       });
       dashboard.unavailableAccounts = decision.notes;
-      dashboard.stateTotals = computeStateTotals({ totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
+      dashboard.stateTotals = stateTotals;
       dashboard.accountCounts = meta.accountCounts || {};
       // Display-only FB custom-conversion leads (TX/FL; CA is website-leads-only and gets a label, no FB numbers). Runs after every call above is made and
       // only adds fbcc fields; nothing that decides Kill/Watch/Scale/Keep reads them.
@@ -171,8 +185,21 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
         row.hyrosStatus = own === 'ready' && !(starReady && hyrosState.listComplete) ? 'partial' : own;
       }
       addReviewHistory(dashboard, previousDash);
+      dashboard.recoveryStudy = study;
+      if (!previousStudy) dashboard.studyUnavailable = true;
+      if (final && previousStudy) {
+        try {
+          const updated = advanceStudy(previousStudy, {dashboard,meta,leads:leadRows,owners,now,
+            changes:hypotheses?.observedChanges, reliable:!!hypotheses && !hypotheses.lookupFailed?.length});
+          writeJson(studyFile, updated);
+          dashboard.recoveryStudy = summarize(updated.episodes, now.getTime());
+        } catch (error) {
+          console.error('[mva] recovery study skipped:', publicError(error.message));
+          dashboard.studyUnavailable = true;
+        }
+      }
       const readyRows = dashboard.adsets.filter(row => row.hyrosStatus === 'ready');
-      if (readyRows.length) {
+      if (final && readyRows.length) {
         const audit = applyAudit(readJson(path.join(root, 'audit.json'), { calls: [] }), readyRows, now);
         writeJson(path.join(root, 'audit.json'), audit);
       }
@@ -213,7 +240,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
       });
       hyrosCalls = result.calls;
       writeJson(leadPath, result.cache);
-      dashboard = publish(result.cache.leads.filter(lead => lead.fetchedAt), result.statuses, result.list);
+      dashboard = publish(result.cache.leads.filter(lead => lead.fetchedAt), result.statuses, result.list, true);
       const summary = [...ordered, UNCLASSIFIED].map(id => `${id}=${result.statuses[id]?.status || 'pending'}:${result.statuses[id]?.calls || 0}/${result.statuses[id]?.pending || 0}`).join(' ');
       console.log(`[mva] hyros calls=${result.calls} list=${result.list.complete ? 'complete' : 'incomplete'}:${result.list.pages}p/${result.list.listed} ${summary}${result.list.error ? ` listError=${result.list.error}` : ''}${result.list.clickError ? ` clickError=${result.list.clickError}` : ''}`);
     } catch (error) {
@@ -235,6 +262,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
       const label = row.hyrosStatus === 'ready' ? row.action : 'pending';
       counts[label] = (counts[label] || 0) + 1;
     }
+    console.log('[mva] state study', JSON.stringify({pending:dashboard.recoveryStudy?.pending, adjusted:dashboard.adsets.filter(r=>r.stateAdjusted).length, tiers:Object.values(dashboard.stateReviews || {}).map(r=>[r.state,r.tier])}));
     console.log(`[mva] recommendations ${dashboard.ruleVersion} ${JSON.stringify(counts)}`);
     console.log(`[mva] refresh finished: ${dashboard.adsets.length} ad sets${hyrosError ? `; Hyros partial: ${hyrosError}` : ''}`);
     return status;

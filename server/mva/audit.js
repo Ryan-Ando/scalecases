@@ -11,7 +11,7 @@ export function outcomeMatches(prediction, outcome) {
   }
   if (prediction.action.startsWith('Scale')) {
     if (prediction.inputs?.goal == null) return outcome.action.startsWith('Scale') || outcome.action === 'Keep';
-    const cpl = prediction.version === RULE_VERSION ? outcome.cpl5d : outcome.cpl3d;
+    const cpl = ['v2.7-5d',RULE_VERSION].includes(prediction.version) ? outcome.cpl5d : outcome.cpl3d;
     return cpl != null && cpl <= prediction.inputs.goal;
   }
   if (prediction.action === 'Keep') return outcome.action === 'Keep' || outcome.action.startsWith('Scale');
@@ -22,6 +22,7 @@ export function outcomeMatches(prediction, outcome) {
 function inputsOf(row) {
   return {
     rule: row.rule, proven: row.proven,
+    stateReview: row.stateReview, baseAction: row.baseAction,
     spend3d: row.windows.d3.spend,
     leads3d: row.windows.d3.hyrosLeads,
     cpl3d: row.windows.d3.cpl,

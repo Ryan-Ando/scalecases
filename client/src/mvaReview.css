@@ -99,3 +99,15 @@
 .mv-line button[aria-haspopup=dialog] { min-height:30px; min-width:32px }
 .mv-line [role=dialog] { cursor:default; white-space:normal }
 .mv-line [role=dialog] input { width:auto; height:auto }
+
+.mv-root .mv-why { margin:3px 0; text-align:left; white-space:normal; overflow:visible }
+.mv-why summary { color:#9cc9ff; width:fit-content }
+.mv-why > div { padding:8px 10px; border-left:2px solid #88bdff; background:var(--surface); font-size:12px; font-weight:400; border-radius:4px }
+.mv-root .mv-why p { padding:0; margin:4px 0 }
+
+.mv-recovery { margin:18px 0; padding:16px; border:1px solid #8899ac55; border-radius:12px; font-size:13px; line-height:1.5; min-width:0 }
+.mv-recovery h2 { margin:0; font-size:16px }
+.mv-recovery h3 { font-size:14px }
+.mv-recovery > div { overflow:auto; max-height:320px }
+.mv-recovery table { width:100%; white-space:nowrap; border-collapse:collapse }
+.mv-recovery :is(td,th) { text-align:left; padding:7px 12px; border-bottom:1px solid #8899ac44 }

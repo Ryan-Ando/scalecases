@@ -48,14 +48,14 @@ export function creditLead(lead, window) {
   if (createdInWindow) {
     const facebook = facebookClicks(clicks).sort(chronological);
     const last = facebook[facebook.length - 1];
-    if (!last) return { via: 'unattributed', adId: null, adsetId: null, date: first.date };
-    return { via: 'last-fb-click', adId: last.adId || null, adsetId: last.adsetId || null, date: first.date };
+    if (!last) return { via: 'unattributed', adId: null, adsetId: null, date: first.date, convertedAt: first.at };
+    return { via: 'last-fb-click', adId: last.adId || null, adsetId: last.adsetId || null, date: first.date, convertedAt: first.at };
   }
   return {
     via: 'converting-ad',
     adId: first.adId || null,
     adsetId: first.adsetId || null,
-    date: first.date,
+    date: first.date, convertedAt: first.at,
   };
 }
 

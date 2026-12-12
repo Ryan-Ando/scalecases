@@ -1,3 +1,5 @@
+import RecoveryLab from './MvaRecoveryLab.jsx';
+import DecisionWhy from './MvaDecisionWhy.jsx';
 import ReviewBoard from './MvaReviewBoard.jsx';
 import { actions as ACTIONS, changes, nextReview, readPref, remember } from './mvaReview.js';
 import { Component, Fragment, useEffect, useMemo, useRef, useState } from 'react';
@@ -243,6 +245,7 @@ export function AdsetTable({ rows, open, onToggle, hyros = null }) {
                         <AdFeedbackMenu row={row} ad={ad} />
                         <div style={{ flex: '0 0 auto' }} title="First 12h"><MvaSparkline points={ad.sparkline} /></div>
                       </div>
+                      <DecisionWhy row={row} ad={ad} partial={partial}/>
                       {ad.leadMismatch ? <div style={{ color: '#f59e0b', paddingLeft: ACTION_SLOT_WIDTH + 12 }}>Meta leads {num(ad.windows?.d3?.metaLeads)} vs Hyros leads {num(ad.windows?.d3?.hyrosLeads)} · revenue {money(ad.hyrosRevenue)}</div> : null}
                       <div data-testid="row-line-stats" style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap', marginTop: 3, paddingLeft: ACTION_SLOT_WIDTH + 12 }}>
                         <StatBlocks windows={ad.windows} />
@@ -529,7 +532,8 @@ export function MvaAdsBotView() {
           <h1 style={{ fontSize: 20, marginBottom: 4 }}>MVA Ads Bot</h1>
           <small>{status?.schedule?.enabled === false ? 'Scheduler off' : 'Next review ' + nextReview(now)}</small>
           <details><summary>Read only · {doc?.ruleVersion || 'Legacy snapshot'} · Hyros leads only</summary>
-            <p>{doc?.ruleVersion === 'v2.7-5d' ? '5D drives recommendations. Weak 3D performance blocks scaling. If one extra lead brings either window to goal, a potential Kill becomes Watch. The morning guard runs before 1 PM Pacific.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
+            <p>{doc?.ruleVersion === 'v2.8-state' ? '5D drives recommendations. Weak 3D performance blocks scaling. One extra lead reaching goal usually protects a Watch. See Learning Lab for the early Kill exception. The morning guard runs before 1 PM Pacific.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
+            <p>State CPL uses all campaigns across accounts and state-attributed Hyros leads. Earlier cuts require complete 5D totals and at least five state leads.</p>
             <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div></details>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, fontSize: 12 }}>
@@ -610,6 +614,7 @@ export function MvaAdsBotView() {
         </section>
       )}
 
+      <RecoveryLab study={doc?.recoveryStudy} unavailable={doc?.studyUnavailable} />
       <section style={{ marginTop: 16 }}>
         <h2 style={{ fontSize: 15, marginBottom: 6 }}>Self-audit</h2>
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13, marginBottom: 8 }}>
@@ -623,7 +628,7 @@ export function MvaAdsBotView() {
 
       {!!audit?.study?.length && <details style={{ marginTop: 12 }}>
         <summary>{audit?.version || 'v2.6'} learning lab | Day 7 outcomes</summary>
-        <p>Each row groups calls by action and rule. On goal uses {audit?.version === 'v2.7-5d' ? '5D' : '3D'} Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
+        <p>Each row groups calls by action and rule. On goal uses {audit?.version === 'v2.8-state' ? '5D' : '3D'} Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
         <table>
           <thead><tr>{['Action / rule', 'Calls', 'Observed', 'On goal', 'Watch', 'Kill'].map(label =>
             <th key={label} style={{ padding: 8 }}>{label}</th>)}</tr></thead>

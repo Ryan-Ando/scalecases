@@ -1,3 +1,4 @@
+import { adjustForState } from './stateReview.js';
 import { pacificClock } from './time.js';
 import { RULE_VERSION, evaluate, sopFindings, sortRows } from './actions.js';
 import { extractBrand, extractState, creativeKey } from './creatives.js';
@@ -94,7 +95,7 @@ export function overallCpl(adsets) {
   return out;
 }
 
-export function assembleDashboard({ config, owners, campaigns = [], adsets = [], ads = [], leads = [], revenueByAd = {}, early = {}, earlyHistory = [], budgetHistory = [], creatives = {}, folderUrl = null, now = new Date(), windows }) {
+export function assembleDashboard({ config, reviews = {}, evidence = {}, campaignTotals = {}, owners, campaigns = [], adsets = [], ads = [], leads = [], revenueByAd = {}, early = {}, earlyHistory = [], budgetHistory = [], creatives = {}, folderUrl = null, now = new Date(), windows }) {
   const campaignById = new Map(campaigns.map(campaign => [campaign.id, campaign]));
   const adsBySet = new Map();
   const index = owners || attributionIndex(ads, adsets);
@@ -167,13 +168,16 @@ export function assembleDashboard({ config, owners, campaigns = [], adsets = [],
       spend: adset.metrics.complete.spend,
       hyrosLeads: adsetCredits(prior, adset.id, childIds),
     } : null;
-    const decision = evaluate({
+    const inputs = {
       d3: adset.metrics?.d3?.spend != null ? metrics.d3 : null,
       d5: adset.metrics?.d5?.spend != null ? metrics.d5 : null,
       d30: adset.metrics?.d30 ? metrics.d30 : null, complete, hour,
       ageDays: adset.createdTime ? (now - Date.parse(adset.createdTime)) / 86400000 : null,
-    }, state, config);
-    return { adset, campaign, state, childIds, metrics, decision, name };
+    };
+    const stateReview = reviews[state];
+    const cbo = Number(campaign.dailyBudget) > 0 || Number(campaign.lifetimeBudget) > 0;
+    const decision = adjustForState(evaluate(inputs, state, config), inputs, stateReview, campaignTotals[adset.campaignId], cbo, evidence);
+    return { adset, campaign, state, childIds, metrics, decision, stateReview, name };
   });
 
   const byCampaign = new Map();
@@ -253,6 +257,10 @@ export function assembleDashboard({ config, owners, campaigns = [], adsets = [],
       dailyBudget: (cbo ? moneyCtx.budget : row.adset.dailyBudget) || null,
       lifetimeBudget: cbo ? row.campaign.lifetimeBudget || null : null,
       budgetWindow: cbo ? moneyCtx.window : null,
+      stateReview: row.stateReview,
+      recoveryKey: row.decision.recoveryKey, recoverySample: row.decision.sample,
+      stateAdjusted: !!row.decision.stateAdjusted,
+      baseAction: row.decision.baseAction || row.decision.action,
       version: RULE_VERSION,
       rule: row.decision.rule,
       proven: row.decision.proven,
@@ -288,6 +296,7 @@ export function assembleDashboard({ config, owners, campaigns = [], adsets = [],
   return {
     ready: true,
     goals: config.goals,
+    stateReviews: reviews,
     ruleVersion: RULE_VERSION,
     generatedAt: now.toISOString(),
     timezone: config.timezone,

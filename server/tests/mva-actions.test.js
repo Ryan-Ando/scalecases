@@ -259,7 +259,7 @@ test('morning reviews use prior PT dates and separate audit versions', () => {
 
 test('5D learning lab excludes earlier calls and uses 5D for scaling outcomes', () => {
   const outcome = { cpl5d:250, cpl3d:410, action:'Watch' };
-  const current = { version:'v2.7-5d', action:'Scale', inputs:{goal:300,rule:'7'}, outcomes:{d7:outcome} };
+  const current = { version:'v2.8-state', action:'Scale', inputs:{goal:300,rule:'7'}, outcomes:{d7:outcome} };
   const old = {...current, version:'v2.6-levi'};
   assert.equal(outcomeMatches(current,outcome),true);
   assert.equal(outcomeMatches(old,outcome),false);

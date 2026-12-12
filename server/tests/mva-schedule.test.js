@@ -60,7 +60,7 @@ test('a refresh that returns ok:false does not mark the slot successful', async 
 
 test('boot catch-up reruns a slot that was saved as a success while the dashboard is down', async () => {
   assert.equal(dashboardNeedsCatchup({ ready:true, ruleVersion:'v2.6-levi' }, {ok:true}),true);
-  assert.equal(dashboardNeedsCatchup({ ready:true, ruleVersion:'v2.7-5d' }, {ok:true}),false);
+  assert.equal(dashboardNeedsCatchup({ ready:true, ruleVersion:'v2.8-state' }, {ok:true}),false);
   assert.equal(dashboardNeedsCatchup(null, null), true);
   assert.equal(dashboardNeedsCatchup({ ready: false }, { ok: true }), true);
   assert.equal(dashboardNeedsCatchup({ ready: true }, { ok: false }), true);

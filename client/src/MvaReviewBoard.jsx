@@ -1,3 +1,4 @@
+import DecisionWhy, { StateSummary } from './MvaDecisionWhy.jsx';
 import { WithFeedbackMenu } from './AdFeedbackMenu.jsx';
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { actionCounts, totalsFor, accountName, campaignAllStatus, groupByAccountCampaign } from './mvaLayout.js';
@@ -54,10 +55,12 @@ function StateStrip({ byState, doc, selected, select }) {
   return <div className="mv-states" aria-label="State performance">
     {byState.states.map(s => {
       const goal = doc?.goals?.[s.state] ?? doc?.adsets?.find(r => r.state === s.state)?.goal ?? 300;
+      const review = doc?.stateReviews?.[s.state];
       const a = s.d3.cpl, b = s.d5.cpl;
       const trend = a == null || b == null ? 'No trend' : a < b ? '↘ Improving' : a > b ? '↗ Worsening' : 'Stable';
       return <button key={s.state} aria-pressed={selected === s.state} onClick={() => select(s.state)}>
         <b>{s.state} · {dollars(goal)} goal</b> <small>{trend}</small>
+        {review?.complete && review.gap != null && <small>{(100*review.gap).toFixed(1)}% vs goal / {review.tier}</small>}
         <span>{periods.map(k => <span key={k}>{k.slice(1)}D <strong style={{color:goalColor(s[k].cpl, goal)}}>{dollars(s[k].cpl)}</strong> </span>)}</span>
       </button>;
     })}
@@ -103,7 +106,8 @@ function Detail(props) {
         <h3 style={{color:actionColor(row.action)}}>{row.action}{partial && ' · Hyros incomplete'}</h3>
         <p><strong>5D CPL {dollars(row.windows.d5.cpl)}</strong> · {dollars(row.windows.d5.spend)} spent · {row.windows.d5.hyrosLeads} Hyros leads</p>
         <p>{row.reason}</p>
-        {row.version === 'v2.7-5d' && !partial && <p>5D CPL with one more lead at current spend · {exact.format(row.windows.d5.spend / (row.windows.d5.hyrosLeads + 1))}</p>}
+        {row.stateReview && <p>{row.state} · <StateSummary state={row.stateReview}/>. {row.stateAdjusted ? "Changed from " + row.baseAction + " because of state CPL." : "No change to this call."}</p>}
+        {row.version === 'v2.8-state' && !partial && <p>5D CPL with one more lead at current spend · {exact.format(row.windows.d5.spend / (row.windows.d5.hyrosLeads + 1))}</p>}
         <p>3D CPL {dollars(row.windows.d3.cpl)} · Goal {dollars(row.goal)} · {row.windows.d3.hyrosLeads} Hyros leads</p>
         {warning && <p>With one more 3D lead and no extra spend, CPL would be {exact.format(warning.nextCpl)} · {warning.recovers ? 'at or below goal' : 'still above goal'}.</p>}
         <p>{row.cbo ? 'Campaign' : 'Ad set'} budget · {budget ? dollars(budget) + ' daily' : row.lifetimeBudget ? dollars(row.lifetimeBudget) + ' lifetime' : 'Unavailable'}</p>
@@ -175,6 +179,8 @@ export default function ReviewBoard({ rows, doc, audit, byState, hyros, changing
       <td><WithFeedbackMenu row={row}><button onClick={() => select(row.id)}>{row.name}</button></WithFeedbackMenu>
         {!prefs.grouped && <small>{row.campaignName}</small>}
         {row.leadMismatch && <small>Lead mismatch</small>}
+        {row.stateAdjusted && <small>State CPL changed {row.baseAction} to {row.action}</small>}
+        <DecisionWhy row={row} partial={partial}/>
       </td>
       <td>{stateOf(row)}</td>
       <td data-label="5D CPL" style={{color:goalColor(d5.cpl,row.goal)}}><strong>{dollars(d5.cpl)}</strong></td>
@@ -203,7 +209,7 @@ export default function ReviewBoard({ rows, doc, audit, byState, hyros, changing
         {action}<b>{counts[action]}</b></button>)}</div>
       <div className="mv-watch">
         <button aria-pressed={prefs.action === '3D watch'} onClick={() => update({ action:prefs.action === '3D watch' ? '' : '3D watch' })}>3D watch ({watchRows.length})</button>
-        <small>+1 shows 3D CPL with one more lead at current spend. Red means still above goal. {doc?.ruleVersion === 'v2.7-5d' ? 'Kill requires both 3D and 5D to stay above goal after +1.' : 'Waiting for the five-day scoring refresh.'}</small>
+        <small>+1 shows 3D CPL with one more lead at current spend. Red means still above goal. {doc?.ruleVersion === 'v2.8-state' ? 'The usual recovery protection can change only with strong state evidence.' : 'Waiting for the five-day scoring refresh.'}</small>
       </div>
       <small>{byState.source === 'all' ? 'Whole-account' : 'Live'} CPL by state · 3D vs 5D · {byState.complete && !hyros.partial ? 'Select a state to filter' : 'Partial totals'}</small>
       <StateStrip byState={byState} doc={doc} selected={prefs.state} select={s => chooseState(s === prefs.state ? '' : s)} />

@@ -557,7 +557,7 @@ export async function detectHypotheses({
   writeJson(f.state, next);
   return {
     initialized: false, added: merged.added.length, pending: next.pending.length, reverted: settled.reverted.length,
-    explained: explained.length, changes: changes.length, lookups: found.size, lookupFailed: failed,
+    observedChanges: changes, explained: explained.length, changes: changes.length, lookups: found.size, lookupFailed: failed,
   };
 }
 
