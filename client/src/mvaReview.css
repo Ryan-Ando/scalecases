@@ -1,0 +1,89 @@
+.mv-root { padding:18px clamp(12px,2vw,32px); min-width:0; overflow-wrap:anywhere }
+.mv-root small,.mv-root summary { color:var(--text-muted); font-size:12px }
+.mv-root summary { cursor:pointer }
+.mv-tabs,.mv-tools,.mv-states { display:flex; align-items:center; gap:8px }
+.mv-tabs,.mv-states { overflow:auto; padding-bottom:8px; margin-bottom:8px }
+.mv-tabs { border-bottom:1px solid var(--border) }
+.mv-tabs button,.mv-board :is(button,select,input[type=search]) { cursor:pointer; background:var(--surface); border:1px solid var(--border); border-radius:8px; font:inherit; font-weight:500; color:var(--text); padding:8px 11px }
+.mv-tabs button { white-space:nowrap; font-size:13px; border-color:transparent; background:none }
+.mv-tabs button[aria-pressed=true],.mv-board button[aria-pressed=true] { background:var(--green-light); color:var(--green-dark); border-color:var(--green) }
+.mv-board button:hover,.mv-tabs button:hover { border-color:var(--text-muted) }
+.mv-board button:disabled { opacity:.55; cursor:default }
+.mv-board { font-size:13px; font-variant-numeric:tabular-nums }
+.mv-board table { min-width:0 }
+.mv-board td { white-space:normal }
+.mv-drawer [data-testid=row-line-stats]>span { min-width:0; max-width:100% }
+.mv-drawer [data-testid=fb-block],.mv-drawer [data-testid=stat-block] { white-space:normal!important; flex-wrap:wrap }
+.mv-root details { overflow:auto }
+.mv-board h2 { font-size:17px }
+.mv-board p { margin:12px 0 }
+.mv-cards { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:10px; margin:12px 0 }
+.mv-cards button { text-align:left; padding:12px 16px; box-shadow:inset 0 2px var(--accent); display:flex; flex-direction:column; justify-content:space-between }
+.mv-cards b { font-size:24px; color:var(--accent) }
+.mv-cards button[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 12%,var(--bg)); border-color:var(--accent); color:var(--text) }
+.mv-states { margin-top:6px }
+.mv-states button { white-space:nowrap; text-align:left; font-size:12px; flex:1 }
+.mv-states button>span,.mv-group small,.mv-line small { display:block; margin-top:3px }
+.mv-states small { float:right; margin-left:12px }
+.mv-tools { flex-wrap:wrap; background:var(--bg); padding:9px 0; font-size:12px; position:sticky; top:56px; z-index:4 }
+.mv-tools select { max-width:180px; min-width:0 }
+.mv-tools input[type=search] { flex:1; min-width:160px; cursor:text }
+.mv-tools label { white-space:nowrap }
+.mv-tools input[type=checkbox],.mv-line input { vertical-align:middle; cursor:pointer; width:16px; height:16px; accent-color:var(--green) }
+.mv-data { overflow:auto; max-height:calc(100dvh - 198px); border:1px solid var(--border); border-radius:10px }
+.mv-data table { width:100%; border-collapse:separate; border-spacing:0; text-align:right; font-size:13px }
+.mv-data th,.mv-data td { padding:10px; border-bottom:1px solid var(--border) }
+.mv-data th { text-align:left }
+.mv-data thead th { position:sticky; top:0; background:var(--surface); color:var(--text-muted); font-size:12px; white-space:nowrap; z-index:2 }
+.mv-data thead th:nth-child(n+4) { text-align:right }
+.mv-data td:nth-child(-n+3) { text-align:left }
+.mv-data td:nth-child(2) { width:34%; min-width:170px }
+.mv-data td:last-child { text-align:center }
+.mv-account th { background:var(--green-light); color:var(--green-dark) }
+.mv-group th { background:var(--surface) }
+.mv-board .mv-data button { border:none; padding:0; background:none; text-align:left; font-weight:600; overflow-wrap:anywhere }
+.mv-data button:hover { text-decoration:underline }
+.mv-line { cursor:pointer }
+.mv-line:hover,.mv-line:focus-within { background:#88bdff10 }
+.mv-data p { padding:12px }
+.mv-drawer { margin:0 0 0 auto; width:min(730px,100vw); max-width:100%; height:100dvh; max-height:100dvh; border:0; border-left:1px solid var(--border); color:var(--text); background:var(--bg); overscroll-behavior:contain }
+.mv-drawer::backdrop { background:#050d18aa }
+.mv-drawer header { display:flex; justify-content:space-between; padding:14px 18px; position:sticky; top:0; background:var(--bg); z-index:5; border-bottom:1px solid var(--border) }
+.mv-drawer article { padding:18px }
+.mv-drawer h3 { margin:16px 0 10px }
+.mv-drawer section,.mv-trend { padding:14px; background:var(--surface); border-radius:10px; margin-top:12px }
+.mv-drawer section h3 { margin-top:0 }
+.mv-drawer a { color:#88bdff }
+.mv-drawer table { table-layout:fixed }
+.mv-drawer [data-testid=row-line-stats] { padding-left:0!important }
+.mv-drawer [data-testid=row-line-name] { flex-wrap:wrap }
+.mv-drawer [data-testid=row-name] { min-width:120px!important }
+.mv-trends { display:flex; gap:10px }
+.mv-trend { flex:1; min-width:0 }
+.mv-trend div { display:flex; align-items:end; height:60px; gap:3px; margin-top:8px }
+.mv-trend span { flex:1; background:#88bdff; border-radius:3px 3px 0 0 }
+.mv-trend:first-child span { background:var(--green-dark) }
+.mv-more { display:none }
+@media(max-width:950px) {
+  .mv-tabs { display:grid; grid-template-columns:1fr 1fr; gap:4px }
+  .mv-tabs button { padding:6px 2px }
+  .mv-cards { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px }
+  .mv-cards button { padding:9px; font-size:12px }
+  .mv-more { display:block }
+  .mv-tools { flex-wrap:wrap; max-height:45dvh; overflow:auto }
+  .mv-tools[data-expanded=false] > :not(input):not(.mv-more) { display:none }
+  .mv-tools select { max-width:140px }
+  .mv-tools>* { flex-shrink:0 }
+  .mv-data { max-height:calc(100dvh - 128px); border:0 }
+  .mv-data table,.mv-data tbody,.mv-data tbody tr,.mv-data tbody th { display:block }
+  .mv-data thead { display:none }
+  .mv-data tbody .mv-line { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:8px 0; border-radius:10px; border:1px solid var(--border); padding:8px; align-items:center }
+  .mv-data .mv-line td { border:none; padding:4px; text-align:left; width:auto; min-width:0 }
+  .mv-line td:first-child { grid-column:1/3 }
+  .mv-line td:nth-child(2) { grid-row:2; grid-column:1/4 }
+  .mv-line td:nth-child(3) { grid-row:1; grid-column:3; text-align:right!important; padding-right:36px!important }
+  .mv-line td:last-child { grid-row:1; grid-column:3; justify-self:end }
+  .mv-line td[data-label]:before { display:block; content:attr(data-label); color:var(--text-muted); font-size:11px }
+  .mv-drawer [data-testid=row-action-spacer] { display:none }
+  .mv-drawer article { padding:12px }
+}

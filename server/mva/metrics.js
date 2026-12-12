@@ -247,6 +247,10 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
       reason: row.decision.reason,
       killIds: row.decision.killIds,
       goal: row.decision.goal,
+      createdTime: row.adset.createdTime || null,
+      dailyBudget: (cbo ? moneyCtx.budget : row.adset.dailyBudget) || null,
+      lifetimeBudget: cbo ? row.campaign.lifetimeBudget || null : null,
+      budgetWindow: cbo ? moneyCtx.window : null,
       version: 'v2.6-levi',
       rule: row.decision.rule,
       proven: row.decision.proven,
@@ -281,6 +285,7 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
   const baselineFlags = shapedAds.flatMap(ad => ad.baselineFlags.map(flag => ({ ...flag, adId: ad.id, name: ad.name, state: ad.state })));
   return {
     ready: true,
+    goals: config.goals,
     ruleVersion: 'v2.6-levi',
     generatedAt: now.toISOString(),
     timezone: config.timezone,

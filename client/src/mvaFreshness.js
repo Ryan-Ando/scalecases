@@ -101,6 +101,7 @@ function clockLabel(hour) {
 export function nextSlotLine(status, now) {
   const slots = String(status?.schedule?.slots || '')
     .split(',')
+    .filter(item => item.trim())
     .map(item => Number(item.trim()))
     .filter(hour => hour >= 0 && hour <= 23);
   if (!slots.length) return '';

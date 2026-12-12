@@ -1,0 +1,202 @@
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { actionCounts, accountName, campaignAllStatus, groupByAccountCampaign } from './mvaLayout.js';
+import { actions, changes, changeTypes, colors, readPref, remember } from './mvaReview.js';
+import { rowPartial } from './mvaHyros.js';
+import { formatPt } from './mvaFreshness.js';
+import './mvaReview.css';
+
+const dollars = n => n == null ? '—' : '$' + Math.round(n).toLocaleString('en-US');
+const actionColor = action => colors[actions.indexOf(action)];
+const goalColor = (n, goal) => n == null || !goal ? 'var(--text-muted)' : n <= goal ? '#82d9a2' : '#fb9292';
+const periods = ['d3', 'd5', 'd30'];
+
+function StateStrip({ byState, doc, selected, select }) {
+  return <div className="mv-states" aria-label="State performance">
+    {byState.states.map(s => {
+      const goal = doc?.goals?.[s.state] ?? doc?.adsets?.find(r => r.state === s.state)?.goal ?? 300;
+      const a = s.d3.cpl, b = s.d5.cpl;
+      const trend = a == null || b == null ? 'No trend' : a < b ? '↘ Improving' : a > b ? '↗ Worsening' : 'Stable';
+      return <button key={s.state} aria-pressed={selected === s.state} onClick={() => select(s.state)}>
+        <b>{s.state} · {dollars(goal)} goal</b> <small>{trend}</small>
+        <span>{periods.map(k => <span key={k}>{k.slice(1)}D <strong style={{color:goalColor(s[k].cpl, goal)}}>{dollars(s[k].cpl)}</strong> </span>)}</span>
+      </button>;
+    })}
+  </div>;
+}
+
+function Trend({ history, metric }) {
+  const values = history.map(h => h[metric]);
+  const max = Math.max(...values.filter(n => n != null), 1);
+  return <div className="mv-trend"><small>3D {metric === 'cpl' ? 'CPL' : 'spend'} · {dollars(values.at(-1))}</small>
+    <div>{history.map(h => <span key={h.at} title={formatPt(h.at) + ' · ' + dollars(h[metric])}
+      style={{height:h[metric] == null ? 0 : Math.max(3, 100*h[metric]/max)+'%'}} />)}</div>
+  </div>;
+}
+
+function Detail(props) {
+  const { row, doc, audit, close, reviewed, toggle, DetailRows, hyros } = props;
+  const ref = useRef(null);
+  const [expanded, setExpanded] = useState(true);
+  useEffect(() => {
+    const el = ref.current;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  const days = Math.floor((Date.parse(doc.generatedAt) - Date.parse(row.createdTime))/86400000);
+  const partial = rowPartial(row, hyros);
+  const history = row.reviewHistory || [];
+  const calls = (audit?.calls || []).filter(c => c.entityId === row.id).slice(-10).reverse();
+  const budget = row.dailyBudget;
+  const scale = row.action.startsWith('Scale');
+  const cut = row.action === 'Cut 20%';
+  const account = String(row.accountId || '').replace(/^act_/, '');
+  return <dialog ref={ref} className="mv-drawer" aria-label="Ad set details" onCancel={close}
+    onClick={e => { if (e.target === ref.current && e.clientX < ref.current.getBoundingClientRect().left) close(); }}>
+    <header><button onClick={close}>← Back</button>
+      <button disabled={partial} aria-pressed={reviewed} onClick={toggle}>{reviewed ? '✓ Reviewed' : 'Mark reviewed'}</button>
+    </header>
+    <article>
+      <small>{accountName(row.accountId)} / {row.campaignName}</small>
+      <h2>{row.name}</h2><small>ID {row.id} · {row.state || 'No state'} · {Number.isFinite(days) ? days + ' days old' : 'Age unavailable'} · {row.proven == null ? 'History unavailable' : row.proven ? 'Proven' : 'Unproven'}</small>
+      <section>
+        <h3 style={{color:actionColor(row.action)}}>{row.action}{partial && ' · Hyros incomplete'}</h3>
+        <p>{row.reason}</p>
+        <p>3D CPL {dollars(row.windows.d3.cpl)} · Goal {dollars(row.goal)} · {row.windows.d3.hyrosLeads} Hyros leads</p>
+        <p>{row.cbo ? 'Campaign' : 'Ad set'} budget · {budget ? dollars(budget) + ' daily' : row.lifetimeBudget ? dollars(row.lifetimeBudget) + ' lifetime' : 'Unavailable'}</p>
+        {!partial && (scale || cut) && <p>{row.cbo && row.budgetWindow === 'closed' ? 'Recent campaign change. Review timing before another adjustment.' :
+          (scale ? 'Maximum step +20%' : 'Suggested cut 20%') + (budget ? ' to ' + dollars(budget * (scale ? 1.2 : 0.8)) + '/day' : '')}
+          {row.cbo && ' · Shared CBO budget. Review once for the whole campaign.'}</p>}
+        {row.findings?.map((f,i) => <p key={i}>{f.text}</p>)}
+        {/^\d+$/.test(account) && <a target="_blank" rel="noreferrer" href={'https://adsmanager.facebook.com/adsmanager/manage/adsets?act=' + account + '&selected_adset_ids=' + encodeURIComponent(row.id)}>Open in Meta Ads Manager ↗</a>}
+      </section>
+      <h3>Performance & feedback</h3>
+      <button onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide' : 'Show'} creatives ({row.ads?.length || 0})</button>
+      <DetailRows rows={[row]} open={new Set(expanded ? [row.id] : [])} onToggle={() => setExpanded(!expanded)} hyros={hyros}/>
+      <h3>Recent reviews</h3>
+      {history.length > 1 ? <><small>{formatPt(history[0].at)} – {formatPt(history.at(-1).at)} · Missing CPL has no bar</small>
+        <div className="mv-trends"><Trend history={history} metric="cpl"/><Trend history={history} metric="spend"/></div></> : <p>Trends appear after two complete reviews.</p>}
+      {calls.length ? calls.map(c => <p key={c.id}><small>{formatPt(c.predictedAt)}</small> · <b style={{color:actionColor(c.action)}}>{c.action}</b> · {c.inputs?.reason}</p>) : <p>No recorded calls yet.</p>}
+    </article>
+  </dialog>;
+}
+
+const defaults = { state:'', campaign:'', query:'', action:'', keep:false, grouped:true, pending:false };
+const stateOf = r => r.state || 'No state';
+const labels = ['Action', 'Ad set', 'State', '3D spend', 'Leads', '3D CPL', '5D CPL', '30D CPL', 'Goal', 'Reviewed'];
+export default function ReviewBoard({ rows, doc, audit, byState, hyros, changing, sortControl, DetailRows }) {
+  const [prefs, setPrefs] = useState(() => ({...defaults, ...readPref('filters', {})}));
+  const [change, setChange] = useState('');
+  const table = useRef(null);
+  const [more, setMore] = useState(false);
+  const [collapsed, setCollapsed] = useState([]);
+  const [selected, select] = useState(null);
+  const [marks, setMarks] = useState(() => readPref('marks', {}));
+  const stamp = doc?.generatedAt;
+  const reviewed = id => marks.at === stamp && !!marks.ids?.includes(id);
+  function toggle(id) {
+    const ids = new Set(marks.at === stamp ? marks.ids : []);
+    if (ids.has(id)) ids.delete(id); else ids.add(id);
+    const next = { at:stamp, ids:[...ids] };
+    setMarks(next);
+    remember('marks',next);
+  }
+  function update(patch) {
+    if (table.current) table.current.scrollTop = 0;
+    const next = {...prefs,...patch};
+    setPrefs(next);
+    remember('filters',next);
+  }
+  const states = [...new Set([...rows.map(stateOf),...byState.states.map(s => s.state)])].sort();
+  const campaigns = new Map(rows.filter(r => !prefs.state || stateOf(r) === prefs.state).map(r => [r.campaignId,r.campaignName]));
+  const query = prefs.query.trim().toLowerCase();
+  const matching = rows.filter(r => (!prefs.state || stateOf(r) === prefs.state)
+    && (!prefs.campaign || r.campaignId === prefs.campaign)
+    && (!query || [r.id,r.name,r.campaignName,r.campaignId].some(x => String(x || '').toLowerCase().includes(query)))
+    && (!prefs.pending || !reviewed(r.id)));
+  const counts = actionCounts(matching);
+  const changed = matching.filter(r => changes(r).length);
+  const visible = changing ? changed.filter(r => !change || changes(r).includes(change))
+    : matching.filter(r => prefs.action ? r.action === prefs.action : prefs.keep || r.action !== 'Keep');
+  const groups = groupByAccountCampaign(visible);
+  const ids = groups.flatMap(g => g.campaigns.map(c => c.campaignId));
+  const detail = rows.find(r => r.id === selected);
+  const chooseState = state => update({ state, campaign:'' });
+  function renderRow(row) {
+    const d3 = row.windows.d3;
+    const partial = rowPartial(row,hyros);
+    return <tr key={row.id} className="mv-line" onClick={() => select(row.id)}>
+      <td>{changing && <small>{row.previousAction} → </small>}<strong style={{color:actionColor(row.action)}}>{row.action}</strong>{partial && <small> · provisional</small>}</td>
+      <td><button onClick={() => select(row.id)}>{row.name}</button>
+        {!prefs.grouped && <small>{row.campaignName}</small>}
+        {row.leadMismatch && <small>Lead mismatch</small>}
+      </td>
+      <td>{stateOf(row)}</td>
+      <td data-label="3D spend">{dollars(d3.spend)}</td>
+      <td data-label="Leads">{d3.hyrosLeads}</td>
+      {periods.map(k => <td key={k} data-label={k.slice(1)+'D CPL'} style={{color:goalColor(row.windows[k].cpl,row.goal)}}>{dollars(row.windows[k].cpl)}</td>)}
+      <td data-label="Goal">{dollars(row.goal)}</td>
+      <td onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={'Reviewed ' + row.name} disabled={partial} checked={reviewed(row.id)} onChange={() => toggle(row.id)}/></td>
+    </tr>;
+  }
+  return <div className="mv-board">
+    {changing ? <>
+      <h2>Changed since last run · {changed.length}</h2>
+      <small>{doc?.comparedAt ? 'Compared with ' + formatPt(doc.comparedAt) : 'Waiting for a previous run with the same rules.'} Only ad sets ready in both runs count. Watch outcomes overlap the action counts.</small>
+      <div className="mv-cards">{changeTypes.map((type,i) => <button key={type} style={{'--accent':colors[[0,1,2,4,3,0][i]]}}
+        aria-pressed={change === type} onClick={() => { table.current.scrollTop = 0; setChange(change === type ? '' : type); }}>
+        {type}<b>{changed.filter(r => changes(r).includes(type)).length}</b></button>)}</div>
+    </> : <>
+      <div className="mv-cards">{actions.map((action,i) => <button key={action} style={{'--accent':colors[i]}}
+        aria-pressed={prefs.action === action} onClick={() => update({ action:prefs.action === action ? '' : action })}>
+        {action}<b>{counts[action]}</b></button>)}</div>
+      <small>{byState.source === 'all' ? 'Whole-account' : 'Live'} CPL by state · 3D vs 5D · {byState.complete && !hyros.partial ? 'Select a state to filter' : 'Partial totals'}</small>
+      <StateStrip byState={byState} doc={doc} selected={prefs.state} select={s => chooseState(s === prefs.state ? '' : s)} />
+    </>}
+    <div className="mv-scroll" key={String(changing)}>
+      <div className="mv-tools" data-expanded={more}>
+        <input type="search" aria-label="Search ad sets" placeholder="Ad set, campaign or ID" value={prefs.query} onChange={e => update({ query:e.target.value })}/>
+        <button className="mv-more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Done" : "Filters"} ({visible.length})</button>
+        <select aria-label="State" value={prefs.state} onChange={e => chooseState(e.target.value)}>
+          <option value="">All states</option>{prefs.state && !states.includes(prefs.state) && <option value={prefs.state}>{prefs.state}</option>}{states.map(s => <option key={s}>{s}</option>)}
+        </select>
+        <select aria-label="Campaign" value={prefs.campaign} onChange={e => update({campaign:e.target.value})}>
+          <option value="">All campaigns</option>{prefs.campaign && !campaigns.has(prefs.campaign) && <option value={prefs.campaign}>Unavailable campaign</option>}{[...campaigns].map(([id,name]) => <option key={id} value={id}>{name || id}</option>)}
+        </select>
+        {sortControl}
+        <button aria-pressed={!prefs.grouped} onClick={() => update({grouped:!prefs.grouped})}>{prefs.grouped ? 'Flat list' : 'Group by campaign'}</button>
+        {prefs.grouped && <><button onClick={() => setCollapsed(ids)}>Collapse all</button><button onClick={() => setCollapsed([])}>Expand all</button></>}
+        {!changing && <label><input type="checkbox" checked={prefs.keep} onChange={() => update({keep:!prefs.keep,action:''})}/> Show Keep</label>}
+        <label title="Review marks are saved on this browser for the current run"><input type="checkbox" checked={prefs.pending} onChange={() => update({pending:!prefs.pending})}/> Unreviewed</label>
+        <button onClick={() => { update(defaults); setChange(''); setCollapsed([]); }}>Reset filters</button>
+        <small>{visible.length} of {rows.length} · {(changing ? change : prefs.action) || (changing ? 'All changes' : prefs.keep ? 'All actions' : 'Keep hidden')} · Reviews saved on this browser for this run</small>
+      </div>
+      <div className="mv-data" ref={table} tabIndex={0} aria-label="Recommendations">
+        <table><thead><tr>{labels.map(label => <th key={label}>{label}</th>)}</tr></thead>
+          <tbody>{!prefs.grouped ? visible.map(renderRow) : groups.map(g => <Fragment key={g.accountId || g.name}>
+            <tr className="mv-account"><th colSpan={10}>{g.name} · {g.adsetCount}</th></tr>
+            {g.campaigns.map(c => {
+              const id = c.campaignId;
+              const shut = collapsed.includes(id);
+              const whole = campaignAllStatus(doc,id);
+              return <Fragment key={id}><tr className="mv-group"><th colSpan={10}>
+                <button aria-expanded={!shut} onClick={() => setCollapsed(shut ? collapsed.filter(x => x !== id) : [...collapsed,id])}>
+                  {shut ? '▸' : '▾'} {c.campaignName} · {c.rows.length}
+                  {actions.filter(a => c.counts[a]).map(a => <span key={a} style={{color:actionColor(a)}}> · {c.counts[a]} {a}</span>)}
+                </button>
+                <small>Shown CPL {periods.map(k => k.slice(1)+'D '+dollars(c.totals[k].cpl)).join(' · ')}
+                  {whole && ' / Whole campaign ' + periods.map(k => k.slice(1)+'D '+dollars(whole[k]?.cpl)).join(' · ')}</small>
+                {!shut && <details><summary>Spend & Hyros leads</summary>
+                  {periods.map(k => <div key={k}>{k.slice(1)}D shown {dollars(c.totals[k].spend)} · {c.totals[k].hyrosLeads} leads
+                    {whole?.[k] && ' / Whole campaign ' + dollars(whole[k].spend) + ' · ' + whole[k].hyrosLeads + ' leads'}</div>)}
+                </details>}
+              </th></tr>{!shut && c.rows.map(renderRow)}</Fragment>;
+            })}
+          </Fragment>)}</tbody>
+        </table>
+        {!visible.length && <p>{changing ? 'No matching changes.' : 'No matching ad sets. Try showing Keep or resetting filters.'}</p>}
+      </div>
+    </div>
+    {detail && <Detail row={detail} doc={doc} audit={audit} close={() => select(null)} reviewed={reviewed(detail.id)}
+      toggle={() => toggle(detail.id)} DetailRows={DetailRows} hyros={hyros}/>}
+  </div>;
+}

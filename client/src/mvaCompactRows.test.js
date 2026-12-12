@@ -132,7 +132,8 @@ test('Dec 11 layout: action first, MetaLeads 3D gone, the metric items sit direc
 
 test('campaign grouping and state totals are untouched by the row layout', () => {
   const src = fs.readFileSync(path.join(here, 'MvaAdsBot.jsx'), 'utf8');
-  assert.ok(src.includes('<AdsetTable rows={campaign.rows}'), 'per-campaign tables still render AdsetTable');
+  const board = fs.readFileSync(path.join(here, 'MvaReviewBoard.jsx'), 'utf8');
+  assert.ok(src.includes('DetailRows={AdsetTable}') && board.includes('groupByAccountCampaign(visible)') && board.includes('c.rows.map(renderRow)'));
   assert.ok(src.includes('<StateTotalsTable'), 'state totals table still rendered');
   for (const name of ['B2C PPL', 'Zemsky', 'Accident Connect']) assert.ok(fs.readFileSync(path.join(here, 'mvaLayout.js'), 'utf8').includes(name) || src.includes(name), name);
 });

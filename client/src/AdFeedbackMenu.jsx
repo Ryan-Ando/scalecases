@@ -124,7 +124,7 @@ export default function AdFeedbackMenu({ row, ad = null, api, initialOpen = fals
           role="dialog"
           aria-label={`Feedback on ${label}`}
           style={{
-            position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: PANEL_WIDTH, maxHeight: pos.maxHeight, overflowY: 'auto',
+            position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: PANEL_WIDTH, maxWidth: 'calc(100vw - 16px)', maxHeight: pos.maxHeight, overflowY: 'auto',
             zIndex: 1000, background: 'var(--surface, #181c24)', border: '1px solid var(--border)', borderRadius: 10,
             boxShadow: '0 12px 32px rgba(0,0,0,0.45)', padding: 12, fontSize: 12, textAlign: 'left', fontWeight: 400,
           }}

@@ -1,9 +1,11 @@
+import ReviewBoard from './MvaReviewBoard.jsx';
+import { actions as ACTIONS, changes, nextReview, readPref, remember } from './mvaReview.js';
 import { Component, Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import MvaSparkline from './mvaSparkline.jsx';
-import { describeFreshness, formatPt, pulledAt, relativeAge } from './mvaFreshness.js';
+import { describeFreshness, formatPt, relativeAge } from './mvaFreshness.js';
 import { actionLabel, hyrosState, leadsThroughText, partialNote, rowPartial } from './mvaHyros.js';
-import { campaignAllStatus, groupByAccountCampaign, stateTable } from './mvaLayout.js';
-import { IDLE, refreshView, runRefreshFlow, updatedLine } from './mvaRefresh.js';
+import { stateTable } from './mvaLayout.js';
+import { IDLE, refreshView, runRefreshFlow } from './mvaRefresh.js';
 import { allStatesButton, allStatesRow, allStatesUpdated } from './mvaAllStates.js';
 
 import AdFeedbackMenu from './AdFeedbackMenu.jsx';
@@ -11,8 +13,7 @@ import MvaHypotheses from './MvaHypotheses.jsx';
 import { FBCC_NOTE, WEBSITE_LEADS_ONLY_LABEL, fbccCell, fbccStateCell, fbccTag, isWebsiteLeadsOnly } from './mvaFbcc.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
-const RANK = { Kill: 0, 'Cut 20%': 1, Watch: 2, 'Scale hard': 3, Scale: 4, Keep: 5 };
-const ACTIONS = Object.keys(RANK);
+const RANK = Object.fromEntries(ACTIONS.map((action, i) => [action, i]));
 
 function money(value) {
   if (value == null || Number.isNaN(Number(value))) return '—';
@@ -50,7 +51,6 @@ function Chip({ action, provisional = false }) {
 }
 
 const AMBER_NOTE = { color: '#f59e0b', border: '1px solid #f59e0b', borderRadius: 8, padding: '6px 10px', fontSize: 12, marginBottom: 8 };
-const AMBER_TAG = { color: '#f59e0b', fontSize: 12, fontWeight: 400, marginLeft: 8 };
 
 // Same amber treatment as the state table, for the campaign and ad set tables.
 export function HyrosPartialNote({ state, testId = 'hyros-loading-tables' }) {
@@ -71,10 +71,10 @@ export function FreshnessBanner({ status, dashboard, now }) {
   return (
     <div style={{
       border: `1px solid ${tone.border}`, background: tone.background, borderRadius: 8,
-      padding: '10px 12px', marginBottom: 12, fontSize: 13,
+      padding: '7px 12px', marginBottom: 12, fontSize: 12, display: 'flex', flexWrap: 'wrap', gap: '4px 20px',
     }}>
       {view.empty && <div>{view.headline}</div>}
-      {view.lines.map(line => <div key={line}>{line}</div>)}
+      {view.lines.filter(line => !line.startsWith('Next slot')).map(line => <div key={line}>{line}</div>)}
       {view.error && <div style={{ color: '#fb9292', marginTop: 4 }}>{view.error}</div>}
     </div>
   );
@@ -385,11 +385,9 @@ export function MvaAdsBotView() {
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [error, setError] = useState('');
-  const [stateFilter, setStateFilter] = useState('all');
-  const [campaignFilter, setCampaignFilter] = useState('all');
-  const [actions, setActions] = useState(() => new Set(ACTIONS));
-  const [open, setOpen] = useState(() => new Set());
-  const [sort, setSort] = useState({ key: 'action', dir: 1 });
+  const [tab, setTab] = useState('Dashboard');
+  const [sort, setSort] = useState(() => readPref('sort', { key: 'action', dir: 1 }));
+  useEffect(() => remember('sort', sort), [sort]);
   const [flow, setFlow] = useState(IDLE);
   const flowActive = useRef(false);
   // The bottom All-states row: its own payload, refresh flow and lock, separate from the above.
@@ -485,16 +483,8 @@ export function MvaAdsBotView() {
   }, [totalsDoc?.running]);
 
   const adsets = useMemo(() => doc?.adsets || [], [doc]);
-  const states = useMemo(() => [...new Set(adsets.map(row => row.state).filter(Boolean))].sort(), [adsets]);
-  const campaigns = useMemo(() => {
-    const rows = stateFilter === 'all' ? adsets : adsets.filter(row => row.state === stateFilter);
-    return [...new Map(rows.map(row => [row.campaignId, row.campaignName || row.campaignId])).entries()];
-  }, [adsets, stateFilter]);
-
   const visible = useMemo(() => {
-    const rows = adsets.filter(row => (stateFilter === 'all' || row.state === stateFilter)
-      && (campaignFilter === 'all' || row.campaignId === campaignFilter)
-      && actions.has(row.action));
+    const rows = adsets;
     const value = (row) => {
       if (sort.key === 'action') return RANK[row.action] ?? 9;
       if (sort.key === 'name') return row.name || '';
@@ -523,42 +513,24 @@ export function MvaAdsBotView() {
       const cmp = typeof av === 'string' ? av.localeCompare(bv) : av - bv;
       return cmp * sort.dir || (sort.key === 'action' && (b.windows.d5.spend - a.windows.d5.spend)) || String(a.name).localeCompare(String(b.name));
     });
-  }, [adsets, stateFilter, campaignFilter, actions, sort]);
-
-  function toggleAction(action) {
-    setActions(current => {
-      const next = new Set(current);
-      if (next.has(action)) next.delete(action);
-      else next.add(action);
-      return next;
-    });
-  }
-
-  const accountGroups = useMemo(() => groupByAccountCampaign(visible), [visible]);
+  }, [adsets, sort]);
   const byState = useMemo(() => stateTable(doc), [doc]);
   const hyros = useMemo(() => hyrosState(doc), [doc]);
   const leadsThrough = leadsThroughText(hyros, formatPt);
   const refresh = refreshView({ flow, status });
-  const updated = updatedLine(pulledAt(status, doc), now, { formatPt, relativeAge });
   const allRow = allStatesRow(totalsDoc);
   const totalsButton = allStatesButton({ flow: totalsFlow, payload: totalsDoc });
   const totalsUpdated = allStatesUpdated(totalsDoc, now, { formatPt, relativeAge });
 
-  const toggleRow = (id) => setOpen(current => {
-    const next = new Set(current);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
-
   return (
-    <div style={{ padding: 20, minWidth: 0 }}>
+    <div className="mv-root">
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 12 }}>
-        <div style={{ flex: '1 1 320px', minWidth: 0 }}>
-          <h1 style={{ fontSize: 20, marginBottom: 4 }}>Mva Ads Bot</h1>
-          <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-            Read only. {doc?.ruleVersion || 'Legacy snapshot'} | Hyros leads only. 3D recommendations use 5D and 30D confirmation and a morning check before 1 PM Pacific.
-          </div>
-          <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div>
+        <div style={{ flex: '1 1 180px', minWidth: 0 }}>
+          <h1 style={{ fontSize: 20, marginBottom: 4 }}>MVA Ads Bot</h1>
+          <small>{status?.schedule?.enabled === false ? 'Scheduler off' : 'Next review ' + nextReview(now)}</small>
+          <details><summary>Read only · {doc?.ruleVersion || 'Legacy snapshot'} · Hyros leads only</summary>
+            <p>3D recommendations use 5D and 30D confirmation and a morning check before 1 PM Pacific. Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
+            <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div></details>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, fontSize: 12 }}>
           <button
@@ -577,8 +549,6 @@ export function MvaAdsBotView() {
             {refresh.label}
           </button>
           <style>{'@keyframes mva-spin { to { transform: rotate(360deg); } }'}</style>
-          {updated && <div style={{ color: 'var(--text-muted)' }}>{updated}</div>}
-          {leadsThrough && <div data-testid="leads-through" style={{ color: hyros.partial ? '#f59e0b' : 'var(--text-muted)' }}>{leadsThrough}{hyros.partial ? ' · Hyros partial' : ''}</div>}
           {refresh.message && (
             <div role={refresh.tone === 'error' ? 'alert' : 'status'} style={{ maxWidth: 320, textAlign: 'right', color: refresh.tone === 'error' ? '#fb9292' : (refresh.tone === 'warn' ? '#f59e0b' : 'var(--text-muted)') }}>
               {refresh.message}
@@ -594,99 +564,18 @@ export function MvaAdsBotView() {
           {doc.unavailableAccounts.map(line => <div key={line}>{line}</div>)}
         </div>
       )}
-      {doc?.rulesConfirmed && (!doc.rulesConfirmed.watch || !doc.rulesConfirmed.scale || !doc.rulesConfirmed.baseline) && (
-        <div style={{ border: '1px solid #f59e0b', color: '#f59e0b', borderRadius: 8, padding: '8px 12px', marginBottom: 12, fontSize: 13 }}>
-          Review only. Limit scale steps to 20%. For a CBO, review cuts at campaign level or watch.
-        </div>
-      )}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-        <select value={stateFilter} onChange={event => { setStateFilter(event.target.value); setCampaignFilter('all'); }} style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid var(--border)' }}>
-          <option value="all">All states</option>
-          {states.map(state => <option key={state} value={state}>{state}</option>)}
-        </select>
-        <select value={campaignFilter} onChange={event => setCampaignFilter(event.target.value)} style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid var(--border)', maxWidth: 280 }}>
-          <option value="all">All campaigns</option>
-          {campaigns.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
-        {ACTIONS.map(action => (
-          <button key={action} type="button" onClick={() => toggleAction(action)} style={{
-            border: '1px solid var(--border)', borderRadius: 8, padding: '6px 10px', cursor: 'pointer',
-            background: actions.has(action) ? 'var(--surface)' : 'transparent', color: 'var(--text)',
-          }}>{action}</button>
-        ))}
-        <SortControl sort={sort} onSort={key => setSort({ key, dir: 1 })} onDir={() => setSort(current => ({ ...current, dir: -current.dir }))} />
-      </div>
+      <nav className="mv-tabs" aria-label="MVA sections">
+        {['Dashboard','Changes','State Performance','Learning Lab'].map(label =>
+          <button key={label} aria-pressed={tab === label} onClick={() => setTab(label)}>
+            {label}{label === 'Changes' && ' (' + adsets.filter(r => changes(r).length).length + ')'}
+          </button>)}
+      </nav>
+      {hyros.partial && <HyrosPartialNote state={hyros} />}
+      {(tab === 'Dashboard' || tab === 'Changes') && <ReviewBoard rows={visible} doc={doc} audit={audit} byState={byState}
+        hyros={hyros} changing={tab === 'Changes'} DetailRows={AdsetTable}
+        sortControl={<SortControl sort={sort} onSort={key => setSort({ key, dir: 1 })} onDir={() => setSort(current => ({ ...current, dir: -current.dir }))} />} />}
 
-      {(doc?.baselineFlags || []).length > 0 && (
-        <section style={{ marginBottom: 16, fontSize: 12 }}>
-          <h2 style={{ fontSize: 15, marginBottom: 6 }}>Early-life baseline</h2>
-          {doc.baselineFlags.map((flag, index) => (
-            <div key={`${flag.adId}-${flag.metric}-${flag.scope}-${index}`} style={{ padding: '4px 0' }}>
-              {flag.name} {flag.metric} is {flag.ratio.toFixed(2)}× the {flag.scope} median ({num(flag.value)} vs {num(flag.baseline)}, {flag.samples} prior ads).
-            </div>
-          ))}
-        </section>
-      )}
-
-      {accountGroups.length > 0 && <HyrosPartialNote state={hyros} />}
-      {accountGroups.map(account => (
-        <section key={account.accountId || account.name} style={{ marginBottom: 24 }}>
-          <h2 style={{ fontSize: 17, marginBottom: 10, paddingBottom: 6, borderBottom: '2px solid var(--border)' }}>
-            {account.name}
-            <span style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 400, marginLeft: 8 }}>
-              Live ad sets · {account.campaigns.length} campaign{account.campaigns.length === 1 ? '' : 's'} · {account.adsetCount} live ad set{account.adsetCount === 1 ? '' : 's'}
-            </span>
-            {hyros.partial && <span style={AMBER_TAG}>Hyros partial</span>}
-          </h2>
-          {account.campaigns.map(campaign => (
-            <section key={campaign.campaignId} style={{ marginBottom: 16, border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'baseline' }}>
-                <h3 style={{ fontSize: 15 }}>
-                  {campaign.states.length > 0 && <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>{campaign.states.join(', ')} · </span>}
-                  {campaign.campaignName}
-                </h3>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  {campaign.rows.length} live ad set{campaign.rows.length === 1 ? '' : 's'}:{' '}
-                  {ACTIONS.filter(action => campaign.counts[action] > 0).map((action, index) => (
-                    <span key={action}>{index > 0 ? ', ' : ''}<Chip action={action} provisional={hyros.partial} /> {campaign.counts[action]}</span>
-                  ))}
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: 12, margin: '4px 0 2px' }}>
-                <span style={{ color: 'var(--text-muted)', minWidth: 110 }}>Live ad sets</span>
-                {WINDOWS.map(([label, key]) => (
-                  <span key={key}>
-                    <span style={{ color: 'var(--text-muted)' }}>{label}</span> CPL <strong>{money(campaign.totals[key].cpl)}</strong>
-                    <span style={{ color: 'var(--text-muted)' }}>{' '}({money(campaign.totals[key].spend)} · {num(campaign.totals[key].hyrosLeads)} Hyros)</span>
-                  </span>
-                ))}
-                {hyros.partial && <span style={{ color: '#f59e0b' }}>Hyros partial: leads low, CPL high</span>}
-              </div>
-              {(() => {
-                const whole = campaignAllStatus(doc, campaign.campaignId);
-                if (!whole) return <div style={{ marginBottom: 8 }} />;
-                return (
-                  <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', fontSize: 12, margin: '0 0 10px' }}>
-                    <span style={{ color: 'var(--text-muted)', minWidth: 110 }}>Whole campaign</span>
-                    {WINDOWS.map(([label, key]) => (
-                      <span key={key}>
-                        <span style={{ color: 'var(--text-muted)' }}>{label}</span> CPL <strong>{money(whole[key]?.cpl)}</strong>
-                        <span style={{ color: 'var(--text-muted)' }}>{' '}({money(whole[key]?.spend)} · {num(whole[key]?.hyrosLeads)} Hyros)</span>
-                      </span>
-                    ))}
-                  </div>
-                );
-              })()}
-              <AdsetTable rows={campaign.rows} open={open} onToggle={toggleRow} hyros={hyros} />
-            </section>
-          ))}
-        </section>
-      ))}
-      {visible.length === 0 && loaded && doc && doc.ready !== false && (
-        <div style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 16 }}>No ad sets match these filters.</div>
-      )}
-
-
+      {tab === 'State Performance' && (
       <section style={{ marginTop: 16, padding: 12, border: '1px solid var(--border)', borderRadius: 8 }}>
         <h2 style={{ fontSize: 15, marginBottom: 4 }}>Cost per lead by state</h2>
         <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>
@@ -707,6 +596,19 @@ export function MvaAdsBotView() {
         )}
         <StateTotalsTable byState={byState} doc={doc} totalsButton={totalsButton} totalsUpdated={totalsUpdated} allRow={allRow} refreshTotals={refreshTotals} />
         </section>
+
+      )}
+      {tab === 'Learning Lab' && <div>
+      {(doc?.baselineFlags || []).length > 0 && (
+        <section style={{ marginBottom: 16, fontSize: 12 }}>
+          <h2 style={{ fontSize: 15, marginBottom: 6 }}>Early-life baseline</h2>
+          {doc.baselineFlags.map((flag, index) => (
+            <div key={`${flag.adId}-${flag.metric}-${flag.scope}-${index}`} style={{ padding: '4px 0' }}>
+              {flag.name} {flag.metric} is {flag.ratio.toFixed(2)}× the {flag.scope} median ({num(flag.value)} vs {num(flag.baseline)}, {flag.samples} prior ads).
+            </div>
+          ))}
+        </section>
+      )}
 
       <section style={{ marginTop: 16 }}>
         <h2 style={{ fontSize: 15, marginBottom: 6 }}>Self-audit</h2>
@@ -735,6 +637,7 @@ export function MvaAdsBotView() {
 
       {/* Page footer, always last: unverified hypotheses about silent changes. Display only. */}
       <MvaHypotheses />
+      </div>}
     </div>
   );
 }

@@ -42,7 +42,7 @@ test('the Hypotheses footer is the last element of the Mva Ads Bot page and the 
   const page = fs.readFileSync(path.join(dir, 'MvaAdsBot.jsx'), 'utf8');
   const view = page.slice(page.indexOf('export function MvaAdsBotView'));
   const tail = view.slice(view.lastIndexOf('<MvaHypotheses />'));
-  assert.match(tail, /^<MvaHypotheses \/>\s*<\/div>\s*\);\s*}/, 'nothing renders after the footer');
+  assert.match(tail, /^<MvaHypotheses \/>\s*<\/div>}\s*<\/div>\s*\);\s*}/, 'nothing renders after the footer');
   assert.ok(view.indexOf('Self-audit') < view.lastIndexOf('<MvaHypotheses />'));
   assert.ok(view.indexOf('data-testid="refresh-totals"') < view.lastIndexOf('<MvaHypotheses />'));
   const footer = fs.readFileSync(path.join(dir, 'MvaHypotheses.jsx'), 'utf8');

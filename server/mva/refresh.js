@@ -1,3 +1,4 @@
+import { addReviewHistory } from './review.js';
 import path from 'path';
 import { applyAudit } from './audit.js';
 import { loadConfig } from './config.js';
@@ -168,6 +169,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
         const own = statuses[accountId]?.status || 'pending';
         row.hyrosStatus = own === 'ready' && !(starReady && hyrosState.listComplete) ? 'partial' : own;
       }
+      addReviewHistory(dashboard, previousDash);
       const readyRows = dashboard.adsets.filter(row => row.hyrosStatus === 'ready');
       if (readyRows.length) {
         const audit = applyAudit(readJson(path.join(root, 'audit.json'), { calls: [] }), readyRows, now);
