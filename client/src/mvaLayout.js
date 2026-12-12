@@ -61,7 +61,7 @@ export function actionCounts(rows) {
 // Group already-sorted rows into ad accounts (fixed account order) and, inside
 // each account, campaigns. Rows inside a campaign keep the order they came in,
 // so the current table sort is preserved within each block. Campaigns inside an
-// account are ordered by 3D spend, high to low.
+// account are ordered by 5D spend, high to low.
 export function groupByAccountCampaign(rows) {
   const accounts = new Map();
   for (const row of rows || []) {
@@ -94,7 +94,7 @@ export function groupByAccountCampaign(rows) {
           counts: actionCounts(campaign.rows),
         };
       });
-      campaigns.sort((a, b) => b.totals.d3.spend - a.totals.d3.spend
+      campaigns.sort((a, b) => b.totals.d5.spend - a.totals.d5.spend
         || a.campaignName.localeCompare(b.campaignName));
       const allRows = campaigns.flatMap(campaign => campaign.rows);
       return {
@@ -107,7 +107,7 @@ export function groupByAccountCampaign(rows) {
     });
 }
 
-// One row per state (every state present in the rows), sorted by 3D spend high
+// One row per state (every state present in the rows), sorted by 5D spend high
 // to low, with the all-states combined row last.
 export function stateTotals(rows) {
   const byState = new Map();
@@ -118,7 +118,7 @@ export function stateTotals(rows) {
   }
   const states = [...byState.entries()]
     .map(([state, stateRows]) => ({ state, adsetCount: stateRows.length, ...totalsFor(stateRows) }))
-    .sort((a, b) => b.d3.spend - a.d3.spend || a.state.localeCompare(b.state));
+    .sort((a, b) => b.d5.spend - a.d5.spend || a.state.localeCompare(b.state));
   const all = { state: 'All states', adsetCount: (rows || []).length, ...totalsFor(rows) };
   return { states, all };
 }
@@ -131,7 +131,7 @@ export function stateTable(doc) {
   if (server && Array.isArray(server.states) && server.all) {
     return {
       source: 'all',
-      states: server.states,
+      states: [...server.states].sort((a,b) => b.d5.spend - a.d5.spend),
       all: { ...server.all, state: 'All states' },
       unattributed: server.unattributed || {},
       complete: server.complete !== false,

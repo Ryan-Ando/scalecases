@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { reconcileCampaign, changes, nextReview } from './mvaReview.js';
+import { threeDayWatch, reconcileCampaign, changes, nextReview } from './mvaReview.js';
 
 test('watch outcomes overlap action categories but never include provisional, new or unchanged rows', () => {
   const row = { previousAction:'Watch', action:'Kill', hyrosStatus:'ready' };
@@ -30,4 +30,14 @@ test('Zemsky screenshot reconciles spend while keeping campaign-only leads out o
   assert.deepEqual(reconcileCampaign(bucket(leads), bucket(41), bucket(43)), {hidden:17, outside:2, inconsistent:false});
   assert.equal(reconcileCampaign(bucket(leads), bucket(24), null).outside, null);
   assert.equal(reconcileCampaign(bucket(leads), bucket(24), bucket(20)).inconsistent, true);
+});
+
+test('3D advisory uses the state goal and projects one extra lead without extra spend', () => {
+  const watch = (spend, hyrosLeads) => threeDayWatch({goal:300, windows:{d3:{spend,hyrosLeads}}});
+  assert.equal(watch(179,0),null);
+  assert.deepEqual(watch(180,0),{nextCpl:180,recovers:true});
+  assert.equal(watch(600,2),null);
+  assert.deepEqual(watch(900,2),{nextCpl:300,recovers:true});
+  assert.deepEqual(watch(903,2),{nextCpl:301,recovers:false});
+  assert.equal(watch(0,null),null);
 });

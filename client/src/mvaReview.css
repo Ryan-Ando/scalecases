@@ -92,3 +92,10 @@
 .mv-reconcile > div { display:inline-block; vertical-align:top; padding:8px 20px 8px 0; font-size:12px }
 .mv-reconcile strong { color:#ffad75 }
 .mv-reconcile > small { display:block }
+
+.mv-watch { display:flex; align-items:center; gap:10px; margin-bottom:10px }
+.mv-watch button { white-space:nowrap; font-size:12px; padding:6px 10px }
+.mv-line .mv-next { white-space:nowrap; font-size:11px }
+.mv-line button[aria-haspopup=dialog] { min-height:30px; min-width:32px }
+.mv-line [role=dialog] { cursor:default; white-space:normal }
+.mv-line [role=dialog] input { width:auto; height:auto }

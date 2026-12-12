@@ -12,6 +12,7 @@ export function addReviewHistory(dashboard, previous) {
     if (row.hyrosStatus !== 'ready') continue;
     if (old?.hyrosStatus === 'ready') row.previousAction = old.action;
     const { spend, cpl } = row.windows.d3;
-    row.reviewHistory = [...samples, { at: dashboard.generatedAt, action: row.action, spend, cpl }].slice(-18);
+    const d5 = row.windows.d5 && { spend: row.windows.d5.spend, cpl: row.windows.d5.cpl };
+    row.reviewHistory = [...samples, { at: dashboard.generatedAt, action: row.action, spend, cpl, d5 }].slice(-18);
   }
 }

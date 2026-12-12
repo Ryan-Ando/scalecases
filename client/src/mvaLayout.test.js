@@ -31,7 +31,7 @@ test('accounts come in the order B2C PPL, Zemsky, Accident Connect', () => {
 test('each campaign gets its own block and keeps the incoming row order', () => {
   const groups = groupByAccountCampaign(rows);
   const b2c = groups[0];
-  // Test NC has more 3D spend (400) than LSS FL 2 (200), so it comes first.
+  // Test NC has more 5D spend (900) than LSS FL 2 (400), so it comes first.
   assert.deepEqual(b2c.campaigns.map(campaign => campaign.campaignName), ['Test NC', 'LSS FL 2']);
   const fl = b2c.campaigns[1];
   assert.deepEqual(fl.rows.map(item => item.id), ['c', 'd']);
@@ -102,4 +102,12 @@ test('the state table carries the Hyros-loading flag from the server totals', as
   assert.equal(done.hyrosPartial, false);
   assert.equal(stateTable({ stateTotals: base }).hyrosPartial, false, 'an older payload has no flag');
   assert.equal(stateTable({ adsets: [] }).hyrosPartial, false);
+});
+
+test('campaign order follows five-day spend when three-day spend ranks differently', () => {
+  const grouped = groupByAccountCampaign([
+    row('1', B2C, 'a','A','TX','Keep',{d5:[800,2], d3:[100,1]}),
+    row('2', B2C, 'b','B','TX','Keep',{d5:[600,2], d3:[500,2]}),
+  ]);
+  assert.deepEqual(grouped[0].campaigns.map(c=>c.campaignId),['a','b']);
 });

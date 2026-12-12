@@ -73,7 +73,7 @@ export default function AdFeedbackMenu({ row, ad = null, api, initialOpen = fals
       if (panel.current?.contains(event.target) || button.current?.contains(event.target)) return;
       setOpen(false);
     };
-    const escape = event => { if (event.key === 'Escape') setOpen(false); };
+    const escape = event => { if (event.key === 'Escape') { event.preventDefault(); setOpen(false); } };
     document.addEventListener('mousedown', away);
     document.addEventListener('keydown', escape);
     return () => {
@@ -133,7 +133,8 @@ export default function AdFeedbackMenu({ row, ad = null, api, initialOpen = fals
           <div style={{ ...muted, marginBottom: 8 }}>
             {ad ? 'Ad' : 'Ad set'} · {row.state || '—'} · bot says{' '}
             <strong style={{ color: ACTION_COLOR[row.action] || 'inherit' }}>{row.action || '—'}</strong>
-            {' '}· 3D {money(windows.d3?.spend)} · {windows.d3?.hyrosLeads ?? '—'} Hyros · CPL {money(windows.d3?.cpl)}
+            {windows.d5?.spend != null && <div>5D CPL {money(windows.d5.cpl)} · {money(windows.d5.spend)} spent · {windows.d5.hyrosLeads} Hyros</div>}
+            <div>3D {money(windows.d3?.spend)} · {windows.d3?.hyrosLeads ?? '—'} Hyros · CPL {money(windows.d3?.cpl)}</div>
           </div>
           <form onSubmit={submit}>
             <label htmlFor={`fb-${adsetId}-${adId || 'set'}`} style={{ display: 'block', fontWeight: 600, marginBottom: 4 }}>Feedback</label>

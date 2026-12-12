@@ -38,3 +38,14 @@ export function reconcileCampaign(shown, live, whole) {
   const outside = whole ? whole.hyrosLeads - live.hyrosLeads : null;
   return { hidden, outside, inconsistent: hidden < 0 || (outside != null && outside < 0) };
 }
+
+// Advisory only. Use the existing zero-lead Watch threshold and no extra spend.
+export function threeDayWatch(row) {
+  const w = row.windows?.d3;
+  const goal = row.goal;
+  if (!Number.isFinite(goal) || goal <= 0 || !Number.isFinite(w?.spend)
+    || !Number.isInteger(w.hyrosLeads) || w.hyrosLeads < 0) return null;
+  if (w.hyrosLeads ? w.spend <= goal * w.hyrosLeads : w.spend < 0.6 * goal) return null;
+  const nextCpl = w.spend / (w.hyrosLeads + 1);
+  return { nextCpl, recovers: nextCpl <= goal };
+}

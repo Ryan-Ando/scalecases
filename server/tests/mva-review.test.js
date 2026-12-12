@@ -36,3 +36,14 @@ test('repeated publishes preserve one sample per pull, retain 18 samples and exc
   assert.equal(history.at(-2).at, run(22).generatedAt);
   assert.equal(history.at(-1).cpl, null);
 });
+
+test('five-day trends never reinterpret legacy three-day samples', () => {
+  const prev = run(1), now = run(2);
+  prev.adsets[0].reviewHistory = [{spend:160,cpl:null}];
+  now.adsets[0].windows.d5 = {spend:500,cpl:250,hyrosLeads:2};
+  addReviewHistory(now,prev);
+  const [old,last] = now.adsets[0].reviewHistory;
+  assert.equal(old.d5,undefined);
+  assert.deepEqual(last.d5,{spend:500,cpl:250});
+  assert.equal(last.spend,160);
+});

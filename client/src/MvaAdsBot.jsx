@@ -134,7 +134,7 @@ const ACTION_SLOT_WIDTH = 96;
 const ACTION_SLOT = { flex: '0 0 auto', width: ACTION_SLOT_WIDTH, fontSize: 13 };
 
 // One compact stat block: "5D  CPL $x · N leads · $y". Same money()/num() formats as the old columns.
-// boldCpl keeps the old bold 3D CPL.
+// Emphasize 5D CPL throughout the details.
 function StatBlock({ label, windowKey, windows, boldCpl = false }) {
   const w = windows?.[windowKey] || {};
   return (
@@ -150,7 +150,7 @@ function StatBlock({ label, windowKey, windows, boldCpl = false }) {
 function StatBlocks({ windows }) {
   return (
     <span data-testid="stat-blocks" style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
-      {WINDOWS.map(([label, key]) => <StatBlock key={key} label={label} windowKey={key} windows={windows} boldCpl={key === 'd3'} />)}
+      {WINDOWS.map(([label, key]) => <StatBlock key={key} label={label} windowKey={key} windows={windows} boldCpl={key === 'd5'} />)}
     </span>
   );
 }
