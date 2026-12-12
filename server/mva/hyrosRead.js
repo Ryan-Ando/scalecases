@@ -15,12 +15,9 @@ export function normalizeClick(click) {
   const adId = params.h_ad_id || params.ad_id || '';
   const adsetId = params.fbc_id || click?.adSpendId || '';
   const facebook = !!(params.fbclid || adId || adsetId || /facebook/i.test(`${click?.source || ''} ${click?.adSource || ''}`));
-  let date = '';
-  if (click?.date) {
-    const parsed = new Date(click.date);
-    if (!Number.isNaN(parsed.getTime())) date = isoDatePT(parsed);
-  }
-  return { date, trackedUrl: click?.trackedUrl || '', adId, adsetId, facebook };
+  const date = ptDate(click?.date);
+  const at = date ? Date.parse(click.date) : null;
+  return { date, at, trackedUrl: click?.trackedUrl || '', adId, adsetId, facebook };
 }
 
 export function leadFromApi(lead, clicks) {
@@ -123,7 +120,7 @@ export function accountForLead(lead, index) {
 
 export function accountForClicks(clicks, index) {
   for (const click of clicks || []) {
-    const normalized = click?.parsedParameters || click?.trackedUrl ? normalizeClick(click) : click;
+    const normalized = click?.parsedParameters || click?.adSpendId ? normalizeClick(click) : click;
     if (normalized?.adId && index?.adIds?.[normalized.adId]) return index.adIds[normalized.adId];
     if (normalized?.adsetId && index?.adsetIds?.[normalized.adsetId]) return index.adsetIds[normalized.adsetId];
   }

@@ -87,3 +87,8 @@
   .mv-drawer [data-testid=row-action-spacer] { display:none }
   .mv-drawer article { padding:12px }
 }
+
+.mv-reconcile { font-weight:400; margin-top:4px }
+.mv-reconcile > div { display:inline-block; vertical-align:top; padding:8px 20px 8px 0; font-size:12px }
+.mv-reconcile strong { color:#ffad75 }
+.mv-reconcile > small { display:block }

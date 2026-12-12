@@ -5,7 +5,7 @@ import { loadConfig } from './config.js';
 import { creativeKey, driveFolderUrl, extractState, matchCreatives } from './creatives.js';
 import { stampEarly, summarizeSeries } from './earlyLife.js';
 import { advanceHyros, buildIdIndex, createHyrosClient, HYROS_ACCOUNT_CLICKS, HYROS_CYCLE_CAP, HYROS_LIST_PAGES, HYROS_RECHECK_HOURS, hyrosSummary, migrateCache, orderBySpend, UNCLASSIFIED } from './hyrosRead.js';
-import { creditsForWindow } from './leads.js';
+import { attributionIndex, creditsForWindow } from './leads.js';
 import { assembleDashboard } from './metrics.js';
 import { adAccounts, createMetaClient, publicError, pullMeta, pullTotals, readToken, selectAccounts } from './metaRead.js';
 import { attachFbcc } from './fbcc.js';
@@ -99,7 +99,8 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
 
     const earlyPath = path.join(root, 'early.json');
     const earlyDoc = readJson(earlyPath, { series: {}, history: [] });
-    const d3Credits = creditsForWindow(knownLeads, windows.d3);
+    const owners = attributionIndex(meta.ads, [...meta.adsets, ...(totals.adsets || [])]);
+    const d3Credits = creditsForWindow(knownLeads, windows.d3, owners);
     const leadCounts = {};
     for (const ad of meta.ads) leadCounts[ad.id] = d3Credits.filter(credit => credit.adId === ad.id).length;
     const series = stampEarly(earlyDoc.series, meta.ads, leadCounts, now);
@@ -149,7 +150,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
     const publish = (leadRows, statuses, list) => {
       hyrosState = hyrosSummary(statuses, list);
       const dashboard = assembleDashboard({
-        config, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, leads: leadRows,
+        config, owners, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, leads: leadRows,
         revenueByAd: {}, early: series, earlyHistory: history, budgetHistory: recentBudgets,
         creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
       });

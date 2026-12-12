@@ -2,7 +2,7 @@ import { pacificClock } from './time.js';
 import { evaluate, sopFindings, sortRows } from './actions.js';
 import { extractBrand, extractState, creativeKey } from './creatives.js';
 import { baselineMedians, ctrDecay, flagBaseline, summarizeSeries } from './earlyLife.js';
-import { adsetCredits, countCredits, creditsForWindow } from './leads.js';
+import { attributionIndex, adsetCredits, countCredits, creditsForWindow } from './leads.js';
 
 const WINDOWS = ['d3', 'd5', 'd14', 'd30'];
 
@@ -94,15 +94,16 @@ export function overallCpl(adsets) {
   return out;
 }
 
-export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [], leads = [], revenueByAd = {}, early = {}, earlyHistory = [], budgetHistory = [], creatives = {}, folderUrl = null, now = new Date(), windows }) {
+export function assembleDashboard({ config, owners, campaigns = [], adsets = [], ads = [], leads = [], revenueByAd = {}, early = {}, earlyHistory = [], budgetHistory = [], creatives = {}, folderUrl = null, now = new Date(), windows }) {
   const campaignById = new Map(campaigns.map(campaign => [campaign.id, campaign]));
   const adsBySet = new Map();
+  const index = owners || attributionIndex(ads, adsets);
   for (const ad of ads) {
     if (!adsBySet.has(ad.adsetId)) adsBySet.set(ad.adsetId, []);
     adsBySet.get(ad.adsetId).push(ad);
   }
   const credits = {};
-  for (const key of WINDOWS) credits[key] = creditsForWindow(leads, windows[key]);
+  for (const key of WINDOWS) credits[key] = creditsForWindow(leads, windows[key], index);
 
   const shapedAds = ads.map(ad => {
     const campaign = campaignById.get(ad.campaignId) || {};
@@ -150,7 +151,7 @@ export function assembleDashboard({ config, campaigns = [], adsets = [], ads = [
   });
 
   const hour = pacificClock(now).hour;
-  const prior = windows.complete && creditsForWindow(leads, windows.complete);
+  const prior = windows.complete && creditsForWindow(leads, windows.complete, index);
   const decisions = adsets.map(adset => {
     const campaign = campaignById.get(adset.campaignId) || {};
     const name = campaign.name || adset.campaignName || '';

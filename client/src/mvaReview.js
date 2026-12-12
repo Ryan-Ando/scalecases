@@ -32,3 +32,9 @@ export function readPref(key, fallback) {
 export function remember(key, value) {
   try { localStorage.setItem('mva.review.' + key, JSON.stringify(value)); } catch { /* private browsing */ }
 }
+
+export function reconcileCampaign(shown, live, whole) {
+  const hidden = live.hyrosLeads - shown.hyrosLeads;
+  const outside = whole ? whole.hyrosLeads - live.hyrosLeads : null;
+  return { hidden, outside, inconsistent: hidden < 0 || (outside != null && outside < 0) };
+}

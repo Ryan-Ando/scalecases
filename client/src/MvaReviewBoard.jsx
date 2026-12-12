@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { actionCounts, accountName, campaignAllStatus, groupByAccountCampaign } from './mvaLayout.js';
-import { actions, changes, changeTypes, colors, readPref, remember } from './mvaReview.js';
+import { actionCounts, totalsFor, accountName, campaignAllStatus, groupByAccountCampaign } from './mvaLayout.js';
+import { actions, reconcileCampaign, changes, changeTypes, colors, readPref, remember } from './mvaReview.js';
 import { rowPartial } from './mvaHyros.js';
 import { formatPt } from './mvaFreshness.js';
 import './mvaReview.css';
@@ -9,6 +9,45 @@ const dollars = n => n == null ? '—' : '$' + Math.round(n).toLocaleString('en-
 const actionColor = action => colors[actions.indexOf(action)];
 const goalColor = (n, goal) => n == null || !goal ? 'var(--text-muted)' : n <= goal ? '#82d9a2' : '#fb9292';
 const periods = ['d3', 'd5', 'd30'];
+
+const exact = new Intl.NumberFormat('en-US', { style:'currency', currency:'USD' });
+function CampaignBreakdown({ campaign, doc, rows, partial }) {
+  const whole = campaignAllStatus(doc, campaign.campaignId);
+  const live = totalsFor(rows.filter(row => row.campaignId === campaign.campaignId
+    && (row.accountId || '') === campaign.accountId));
+  const ready = !partial && doc?.stateTotals?.complete === true && periods.every(k => whole?.[k]);
+  const breakdown = periods.map(k => {
+    const shown = campaign.totals[k];
+    const all = ready ? whole[k] : null;
+    return { k, shown, all, ...reconcileCampaign(shown, live[k], all) };
+  });
+  const problem = breakdown.some(b => b.inconsistent);
+  const gap = breakdown.some(b => b.outside);
+  return <>
+    <small>Shown CPL {periods.map(k => k.slice(1)+'D '+dollars(campaign.totals[k].cpl)).join(' · ')}
+      {ready && ' / Whole campaign ' + periods.map(k => k.slice(1)+'D '+dollars(whole[k]?.cpl)).join(' · ')}</small>
+    <details className="mv-reconcile">
+      <summary>Spend & Hyros leads · {breakdown[0].shown.hyrosLeads} shown (3D)
+        {ready && ' / ' + whole.d3.hyrosLeads + ' campaign'}
+        {problem ? ' · Totals disagree' : gap ? ' · Campaign leads exceed live rows' : ''}
+      </summary>
+      {!ready && <p>Campaign comparison unavailable until both Meta and Hyros totals are complete.</p>}
+      {breakdown.map(({ k, shown, all, hidden, outside, inconsistent }) => {
+        const w = doc?.windows?.[k];
+        const describe = x => exact.format(x.spend) + ' · ' + x.hyrosLeads + ' leads · ' +
+          (x.cpl == null ? 'No CPL' : exact.format(x.cpl) + ' CPL');
+        return <div key={k}>
+          <b>{k.slice(1)}D {w && w.start + ' to ' + w.end + ' PT'}</b>
+          <div>Shown · {describe(shown)}</div>
+          {all && <div>Whole campaign · {describe(all)}</div>}
+          {inconsistent ? <strong>Totals disagree. Verify the source before using campaign CPL.</strong> :
+            <small>{hidden} leads in other live rows{all && ' · ' + outside + ' campaign leads not in live rows'}</small>}
+        </div>;
+      })}
+      <small>Other live rows are excluded by filters or this view. Campaign totals can include paused or deleted ad sets. A difference alone does not identify its source. No extra leads are assigned to visible rows.</small>
+    </details>
+  </>;
+}
 
 function StateStrip({ byState, doc, selected, select }) {
   return <div className="mv-states" aria-label="State performance">
@@ -177,18 +216,12 @@ export default function ReviewBoard({ rows, doc, audit, byState, hyros, changing
             {g.campaigns.map(c => {
               const id = c.campaignId;
               const shut = collapsed.includes(id);
-              const whole = campaignAllStatus(doc,id);
               return <Fragment key={id}><tr className="mv-group"><th colSpan={10}>
                 <button aria-expanded={!shut} onClick={() => setCollapsed(shut ? collapsed.filter(x => x !== id) : [...collapsed,id])}>
                   {shut ? '▸' : '▾'} {c.campaignName} · {c.rows.length}
                   {actions.filter(a => c.counts[a]).map(a => <span key={a} style={{color:actionColor(a)}}> · {c.counts[a]} {a}</span>)}
                 </button>
-                <small>Shown CPL {periods.map(k => k.slice(1)+'D '+dollars(c.totals[k].cpl)).join(' · ')}
-                  {whole && ' / Whole campaign ' + periods.map(k => k.slice(1)+'D '+dollars(whole[k]?.cpl)).join(' · ')}</small>
-                {!shut && <details><summary>Spend & Hyros leads</summary>
-                  {periods.map(k => <div key={k}>{k.slice(1)}D shown {dollars(c.totals[k].spend)} · {c.totals[k].hyrosLeads} leads
-                    {whole?.[k] && ' / Whole campaign ' + dollars(whole[k].spend) + ' · ' + whole[k].hyrosLeads + ' leads'}</div>)}
-                </details>}
+                {!shut && <CampaignBreakdown campaign={c} rows={rows} doc={doc} partial={hyros.partial}/> }
               </th></tr>{!shut && c.rows.map(renderRow)}</Fragment>;
             })}
           </Fragment>)}</tbody>

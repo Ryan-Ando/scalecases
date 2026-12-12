@@ -4,7 +4,7 @@
 // its ad set (or ad) belongs to, paused or not. A credit that cannot be tied to a
 // campaign is "unattributed" and counts in the lead's Hyros state instead.
 import { extractState } from './creatives.js';
-import { creditsForWindow } from './leads.js';
+import { attributionIndex, creditsForWindow } from './leads.js';
 
 export const TOTAL_KEYS = ['d5', 'd3', 'd30'];
 const US = new Set('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' '));
@@ -61,6 +61,7 @@ export function computeStateTotals({ totals, active = {}, leads = [], windows, n
     adsets: [...(active.adsets || []), ...(totals?.adsets || [])],
     ads: active.ads || [],
   });
+  const owners = attributionIndex(active.ads, [...(active.adsets || []), ...(totals?.adsets || [])]);
   const stateOfLead = new Map();
   for (const lead of leads) {
     const id = lead?.id || lead?.email || '';
@@ -85,7 +86,7 @@ export function computeStateTotals({ totals, active = {}, leads = [], windows, n
   for (const key of TOTAL_KEYS) {
     unattributed[key] = { total: 0, noFacebookClick: 0, unmapped: 0, byState: {} };
     if (!windows?.[key]) continue;
-    for (const credit of creditsForWindow(leads, windows[key])) {
+    for (const credit of creditsForWindow(leads, windows[key], owners)) {
       const campaignId = campaignFor(credit, index);
       if (campaignId) {
         ensureCampaign(campaignId)[key].hyrosLeads += 1;
