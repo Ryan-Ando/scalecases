@@ -1,3 +1,4 @@
+import { RULE_VERSION } from './actions.js';
 const DAY = 24 * 60 * 60 * 1000;
 const HORIZONS = [['d1', 1], ['d3', 3], ['d7', 7]];
 
@@ -10,7 +11,8 @@ export function outcomeMatches(prediction, outcome) {
   }
   if (prediction.action.startsWith('Scale')) {
     if (prediction.inputs?.goal == null) return outcome.action.startsWith('Scale') || outcome.action === 'Keep';
-    return outcome.cpl3d != null && outcome.cpl3d <= prediction.inputs.goal;
+    const cpl = prediction.version === RULE_VERSION ? outcome.cpl5d : outcome.cpl3d;
+    return cpl != null && cpl <= prediction.inputs.goal;
   }
   if (prediction.action === 'Keep') return outcome.action === 'Keep' || outcome.action.startsWith('Scale');
   if (prediction.action === 'Watch') return outcome.action !== 'Watch';
@@ -23,6 +25,7 @@ function inputsOf(row) {
     spend3d: row.windows.d3.spend,
     leads3d: row.windows.d3.hyrosLeads,
     cpl3d: row.windows.d3.cpl,
+    cpl5d: row.windows.d5.cpl,
     cpm3d: row.cpm,
     uniqueClicks3d: row.windows.d3.uniqueClicks,
     goal: row.goal,
@@ -41,6 +44,7 @@ function outcomeOf(row) {
     action: row.action,
     status: row.status,
     cpl3d: row.windows.d3.cpl,
+    cpl5d: row.windows.d5.cpl,
     spend3d: row.windows.d3.spend,
     leads3d: row.windows.d3.hyrosLeads,
   };
@@ -75,7 +79,7 @@ export function accuracyByAction(calls) {
 export function branchStudy(calls) {
   const groups = new Map();
   for (const call of calls) {
-    if (call.version !== 'v2.6-levi') continue;
+    if (call.version !== RULE_VERSION) continue;
     const key = call.action + ' / ' + call.inputs.rule;
     if (!groups.has(key)) groups.set(key, { key, calls: 0, observed: 0, onGoal: 0, kills: 0, watches: 0 });
     const group = groups.get(key);
@@ -83,7 +87,7 @@ export function branchStudy(calls) {
     const next = call.outcomes?.d7;
     if (!next) continue;
     group.observed++;
-    if (next.cpl3d != null && next.cpl3d <= call.inputs.goal) group.onGoal++;
+    if (next.cpl5d != null && next.cpl5d <= call.inputs.goal) group.onGoal++;
     if (next.action === 'Kill') group.kills++;
     if (next.action === 'Watch') group.watches++;
   }
@@ -123,5 +127,5 @@ export function applyAudit(previous, rows, now = new Date()) {
   }
   const cutoff = at - 45 * DAY;
   const kept = calls.filter(call => new Date(call.predictedAt).getTime() >= cutoff);
-  return { calls: kept, study: branchStudy(kept), accuracy: accuracyByAction(kept.filter(call => call.version === rows[0]?.version)) };
+  return { version: RULE_VERSION, calls: kept, study: branchStudy(kept), accuracy: accuracyByAction(kept.filter(call => call.version === rows[0]?.version)) };
 }

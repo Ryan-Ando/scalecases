@@ -1,5 +1,5 @@
 import { pacificClock } from './time.js';
-import { evaluate, sopFindings, sortRows } from './actions.js';
+import { RULE_VERSION, evaluate, sopFindings, sortRows } from './actions.js';
 import { extractBrand, extractState, creativeKey } from './creatives.js';
 import { baselineMedians, ctrDecay, flagBaseline, summarizeSeries } from './earlyLife.js';
 import { attributionIndex, adsetCredits, countCredits, creditsForWindow } from './leads.js';
@@ -168,8 +168,9 @@ export function assembleDashboard({ config, owners, campaigns = [], adsets = [],
       hyrosLeads: adsetCredits(prior, adset.id, childIds),
     } : null;
     const decision = evaluate({
-      spend: metrics.d3.spend, leads: metrics.d3.hyrosLeads,
-      d5: metrics.d5, d30: metrics.d30, complete, hour,
+      d3: adset.metrics?.d3?.spend != null ? metrics.d3 : null,
+      d5: adset.metrics?.d5?.spend != null ? metrics.d5 : null,
+      d30: adset.metrics?.d30 ? metrics.d30 : null, complete, hour,
       ageDays: adset.createdTime ? (now - Date.parse(adset.createdTime)) / 86400000 : null,
     }, state, config);
     return { adset, campaign, state, childIds, metrics, decision, name };
@@ -252,7 +253,7 @@ export function assembleDashboard({ config, owners, campaigns = [], adsets = [],
       dailyBudget: (cbo ? moneyCtx.budget : row.adset.dailyBudget) || null,
       lifetimeBudget: cbo ? row.campaign.lifetimeBudget || null : null,
       budgetWindow: cbo ? moneyCtx.window : null,
-      version: 'v2.6-levi',
+      version: RULE_VERSION,
       rule: row.decision.rule,
       proven: row.decision.proven,
       windows: {
@@ -287,7 +288,7 @@ export function assembleDashboard({ config, owners, campaigns = [], adsets = [],
   return {
     ready: true,
     goals: config.goals,
-    ruleVersion: 'v2.6-levi',
+    ruleVersion: RULE_VERSION,
     generatedAt: now.toISOString(),
     timezone: config.timezone,
     windows,

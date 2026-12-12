@@ -230,6 +230,12 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
     };
     writeJson(statusPath, status);
     progress.lastError = null;
+    const counts = {};
+    for (const row of dashboard.adsets) {
+      const label = row.hyrosStatus === 'ready' ? row.action : 'pending';
+      counts[label] = (counts[label] || 0) + 1;
+    }
+    console.log(`[mva] recommendations ${dashboard.ruleVersion} ${JSON.stringify(counts)}`);
     console.log(`[mva] refresh finished: ${dashboard.adsets.length} ad sets${hyrosError ? `; Hyros partial: ${hyrosError}` : ''}`);
     return status;
   } catch (error) {

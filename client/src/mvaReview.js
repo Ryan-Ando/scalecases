@@ -39,7 +39,7 @@ export function reconcileCampaign(shown, live, whole) {
   return { hidden, outside, inconsistent: hidden < 0 || (outside != null && outside < 0) };
 }
 
-// Advisory only. Use the existing zero-lead Watch threshold and no extra spend.
+// Display counterpart of the server recovery check. Use the existing zero-lead Watch threshold and no extra spend.
 export function threeDayWatch(row) {
   const w = row.windows?.d3;
   const goal = row.goal;

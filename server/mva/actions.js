@@ -15,50 +15,66 @@ export function actionRank(action) {
   return RANK[action] ?? 9;
 }
 
+export const RULE_VERSION = 'v2.7-5d';
+
 export function evaluate(metrics, state, config) {
   const goal = config.goals[state] ?? 300;
-  const { spend, leads, d5, d30, complete, ageDays, hour } = metrics;
+  const { d3, d5, d30, complete, ageDays, hour } = metrics;
+  const valid = w => Number.isFinite(w?.spend) && w.spend >= 0 &&
+    Number.isInteger(w.hyrosLeads) && w.hyrosLeads >= 0;
+  const meets = (w, limit) => valid(w) && w.hyrosLeads > 0 && w.spend <= limit * w.hyrosLeads;
+  const proven = ageDays >= 7 && d30?.hyrosLeads >= 3 && meets(d30, goal);
+  const spend = d5?.spend;
+  const leads = d5?.hyrosLeads;
   const cpl = leads ? spend / leads : null;
-  const meets = (w, limit) => w?.hyrosLeads > 0 && w.spend <= limit * w.hyrosLeads;
-  const proven = !!(ageDays >= 7 && d30?.hyrosLeads >= 3 && meets(d30, goal));
   const result = (action, rule, reason) => ({
     goal, spend, leads, cpl, proven, action, rule,
     reason: 'Rule ' + rule + ' - ' + reason,
     killIds: action === 'Kill' ? ['levi-' + rule] : [],
   });
 
-  if (leads && cpl <= goal) {
-    if (leads >= 3 && cpl <= goal * 0.6) return result('Scale hard', '7', '3D CPL at or below 60% of goal');
-    if (leads >= 3 && cpl <= goal * 0.75) {
-      return meets(d30, goal) ? result('Scale', '7', '30D confirms low 3D CPL')
-        : result('Keep', '7', '30D does not confirm scale');
-    }
-    if (leads === 2 && cpl <= goal * 0.75 && d5?.hyrosLeads >= 3 && meets(d5, goal * 0.75))
-      return result('Scale', '7b', 'Two leads with 5D confirmation');
-    return result('Keep', '1', '3D CPL meets goal');
-  }
-  if (leads >= 5 && d5?.hyrosLeads > 0 && !meets(d5, goal))
-    return result('Cut 20%', '2', '5+ leads and both 3D and 5D CPL above goal');
+  if (!valid(d5) || !valid(d3)) return result('Watch', 'data', 'Missing 5D or 3D metrics');
+  const recentRisk = d3.hyrosLeads ? !meets(d3, goal) : d3.spend >= goal * 0.6;
+  const afterLead = w => w.spend / (w.hyrosLeads + 1);
+  const recovery = w => '$' + afterLead(w).toFixed(2);
 
-  function fails(cost, count) {
-    if (!count) return cost >= (proven ? 1.5 * goal : goal - 50);
-    return cost > count * (proven && count === 1 ? 2 * goal : goal + 50);
+  if (meets(d5, goal)) {
+    if (recentRisk) return result('Watch', '5d-hold', '5D meets goal but 3D is weak. One more lead gives 3D CPL ' + recovery(d3));
+    if (leads >= 3 && spend <= goal * 0.6 * leads)
+      return result('Scale hard', '7', '5D CPL at or below 60% of goal with 3+ leads');
+    if (leads >= 3 && spend <= goal * 0.75 * leads)
+      return meets(d30, goal) ? result('Scale', '7', '30D confirms low 5D CPL')
+        : result('Keep', '7', '30D does not confirm scale');
+    return result('Keep', '1', '5D CPL meets goal');
   }
-  if (fails(spend, leads)) {
-    if (proven && meets(d5, goal)) return result('Watch', '4b', 'Proven with 5D CPL on goal');
-    if (!proven && leads >= 1 && leads <= 2 && meets(d5, goal + 50))
-      return result('Watch', '3b', 'Low lead count with 5D CPL within grace');
-    let reason = (proven ? 'Proven' : 'Unproven') + ', ' + leads + ' leads on ' + money(spend) + ' spend';
-    if (hour < 13) {
-      if (!complete) reason += ' (rule 5 unchecked, complete 3D unavailable)';
-      else if (!fails(complete.spend, complete.hyrosLeads))
-        return result('Watch', '5', 'Morning guard, complete 3D passes');
-      else reason += ' (rule 5, complete 3D also fails)';
-    }
-    return result('Kill', proven ? '4' : '3', reason);
+
+  if (d3.hyrosLeads >= 5 && leads >= 5 && recentRisk)
+    return result('Cut 20%', '2', '5+ recent leads and both 5D and 3D CPL above goal');
+
+  // Retain the proven/unproven thresholds, now applied to the primary window.
+  function fails(w) {
+    if (!w.hyrosLeads) return w.spend >= (proven ? 1.5 * goal : goal - 50);
+    return w.spend > w.hyrosLeads * (proven && w.hyrosLeads === 1 ? 2 * goal : goal + 50);
   }
-  if (leads || spend >= goal * 0.6) return result('Watch', '6', leads ? '3D CPL above goal' : 'Zero leads at 60% or more of goal');
-  return result('Keep', '8', 'Below watch threshold');
+  if (!leads && spend < goal * 0.6 && !recentRisk)
+    return result('Keep', '8', '5D spend below watch threshold');
+  if (!fails(d5)) return result('Watch', '6', '5D within the ' + (proven ? 'proven' : 'standard') + ' grace period');
+
+  // A conversion today changes both overlapping windows. Equality recovers.
+  if (afterLead(d5) <= goal)
+    return result('Watch', 'recover-5d', 'One more lead brings 5D CPL to ' + recovery(d5) + ' at current spend');
+  if (meets(d3, goal)) return result('Watch', '3d-hold', '5D above goal but 3D already meets goal');
+  if (afterLead(d3) <= goal)
+    return result('Watch', 'recover-3d', 'One more lead brings 3D CPL to ' + recovery(d3) + ' at current spend');
+
+  let reason = 'One more lead still leaves 5D at ' + recovery(d5) + ' and 3D at ' + recovery(d3) + ', above the ' + money(goal) + ' goal';
+  if (hour < 13) {
+    if (!valid(complete)) reason += ' (rule 5 unchecked, complete 3D unavailable)';
+    else if (!fails(complete) || afterLead(complete) <= goal)
+      return result('Watch', '5', 'Morning guard, complete 3D passes or can recover with one lead');
+    else reason += ' (rule 5, complete 3D also fails)';
+  }
+  return result('Kill', proven ? '4' : '3', reason);
 }
 
 function hasRule(config, id) {

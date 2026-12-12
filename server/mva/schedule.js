@@ -1,9 +1,11 @@
+import { RULE_VERSION } from './actions.js';
 import path from 'path';
 import { mvaRoot, readJson, writeJson } from './store.js';
 import { inRefreshWindow, pacificClock, slotFor, TZ } from './time.js';
 
 export function dashboardNeedsCatchup(dashboard, status) {
   if (!dashboard || dashboard.ready === false) return true;
+  if (dashboard.ruleVersion && dashboard.ruleVersion !== RULE_VERSION) return true;
   if (status && status.ok === false) return true;
   return false;
 }

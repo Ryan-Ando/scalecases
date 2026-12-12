@@ -529,7 +529,7 @@ export function MvaAdsBotView() {
           <h1 style={{ fontSize: 20, marginBottom: 4 }}>MVA Ads Bot</h1>
           <small>{status?.schedule?.enabled === false ? 'Scheduler off' : 'Next review ' + nextReview(now)}</small>
           <details><summary>Read only · {doc?.ruleVersion || 'Legacy snapshot'} · Hyros leads only</summary>
-            <p>3D recommendations use 5D and 30D confirmation and a morning check before 1 PM Pacific. Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
+            <p>{doc?.ruleVersion === 'v2.7-5d' ? '5D drives recommendations. Weak 3D performance blocks scaling. If one extra lead brings either window to goal, a potential Kill becomes Watch. The morning guard runs before 1 PM Pacific.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
             <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div></details>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, fontSize: 12 }}>
@@ -622,8 +622,8 @@ export function MvaAdsBotView() {
       </section>
 
       {!!audit?.study?.length && <details style={{ marginTop: 12 }}>
-        <summary>v2.6 learning lab | Day 7 outcomes</summary>
-        <p>Each row groups calls by action and rule. On goal uses 3D Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
+        <summary>{audit?.version || 'v2.6'} learning lab | Day 7 outcomes</summary>
+        <p>Each row groups calls by action and rule. On goal uses {audit?.version === 'v2.7-5d' ? '5D' : '3D'} Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
         <table>
           <thead><tr>{['Action / rule', 'Calls', 'Observed', 'On goal', 'Watch', 'Kill'].map(label =>
             <th key={label} style={{ padding: 8 }}>{label}</th>)}</tr></thead>

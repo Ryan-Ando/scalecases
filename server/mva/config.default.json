@@ -3,8 +3,8 @@
   "timezone": "America/Los_Angeles",
   "metaAccounts": ["act_1125965718442560", "act_398928359758242", "act_758516163121709"],
   "metaAccountsNote": "Default is the three accounts the law server just refreshed. act_1125965718442560 is B2C PPL (the MVA book, Hyros leads_b2c_ppl). act_758516163121709 is Zemsky (leads_zemsky), a separate Hyros field. act_398928359758242 is not named in the repo; it is the third live account, matching the Acc Con lead column. Term and final-expense accounts are not included.",
-  "decisionWindow": "d3",
-  "contextWindows": ["d5", "d30"],
+  "decisionWindow": "d5",
+  "contextWindows": ["d3", "d30"],
   "sopWindow": "d14",
   "goals": { "CA": 300, "FL": 150, "TX": 400, "WA": 350 },
   "rules": {
