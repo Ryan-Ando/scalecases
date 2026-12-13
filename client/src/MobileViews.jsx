@@ -17,7 +17,7 @@ function stored(key, fallback) { try { return JSON.parse(localStorage.getItem(ke
 function store(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage blocked */ } }
 
 // ── Ads Tracking: ad name, date created, total leads in the chosen states ──────────────
-export function MobileTracking({ adNames, grid, createdOf, states, stateLabel, leadsSince, lastSync, syncing, onSync, loading }) {
+export function MobileTracking({ stateCountControl, adNames, grid, createdOf, states, stateLabel, leadsSince, lastSync, syncing, onSync, loading }) {
   const [picked, setPicked] = useState(() => stored('mobileTrackingStates', []));   // [] = all states
   const [sort, setSort] = useState(() => stored('mobileTrackingSort', 'leads'));
   const [query, setQuery] = useState('');
@@ -39,6 +39,7 @@ export function MobileTracking({ adNames, grid, createdOf, states, stateLabel, l
         <div style={title}>Ads Tracking</div>
         <button className="btn btn--sm btn--primary" style={{ marginLeft: 'auto' }} onClick={onSync} disabled={syncing}>{syncing ? 'Syncing…' : 'Sync'}</button>
       </div>
+      {stateCountControl && <div style={{ marginBottom: 10 }}>{stateCountControl}</div>}
       <div style={{ ...muted, marginBottom: 8 }}>Leads since {leadsSince} · synced {lastSync || 'never'}</div>
       <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 6, marginBottom: 8 }}>
         <span style={chip(!chosen.length)} onClick={() => { setPicked([]); store('mobileTrackingStates', []); }}>All states</span>

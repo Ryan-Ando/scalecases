@@ -898,6 +898,7 @@ export default function AdsTracking() {
   const [leadCutoffLoading, setLeadCutoffLoading] = useState(false);
   const [leadCutoffError, setLeadCutoffError]     = useState('');
   const [hideCityAds, setHideCityAds]     = useState(() => localStorage.getItem('hideCityAds') === '1');
+  const [stateCountFilter, setStateCountFilter] = useState('');
   const [filterTags, setFilterTags]       = useState([]);
   const [filterMode, setFilterMode]       = useState('or');
   const [filterInput, setFilterInput]     = useState('');
@@ -1846,7 +1847,7 @@ export default function AdsTracking() {
     });
   }, [adNames, sortKey, sortDir, grid, caseGrid, spendGrid, firstUsed, states, usedInState, lastUsedByAd, lastUsedGrid, reuseMonths]);
 
-  const visibleAdNames = useMemo(() => {
+  const matchingAdNames = useMemo(() => {
     const base = hideCityAds ? sortedAdNames.filter(n => !isCityAd(n)) : sortedAdNames;
     if (!filterTags.length) return base;
     const tags = filterTags.map(t => t.toLowerCase());
@@ -1857,6 +1858,31 @@ export default function AdsTracking() {
         : tags.every(t => n.includes(t));
     });
   }, [sortedAdNames, filterTags, filterMode, hideCityAds]);
+
+  // Use the same all-history, merged state membership as the unused-state sort.
+  const byStateCount = useMemo(() => {
+    const groups = new Map();
+    for (const name of matchingAdNames) {
+      const count = Object.keys(usedInState[name] || {}).length;
+      if (!groups.has(count)) groups.set(count, []);
+      groups.get(count).push(name);
+    }
+    return groups;
+  }, [matchingAdNames, usedInState]);
+  const visibleAdNames = stateCountFilter === '' ? matchingAdNames : (byStateCount.get(Number(stateCountFilter)) || []);
+  const stateCountControl = (
+    <label title="Distinct campaign states across synced history, including paused and zero-spend placements. Copies in one state count once."
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-muted)' }}>
+      States used
+      <select aria-label="States used" value={stateCountFilter} onChange={e => setStateCountFilter(e.target.value)}
+        style={{ font: 'inherit', color: 'var(--text)', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 6, padding: '6px 8px', cursor: 'pointer' }}>
+        <option value="">Any count</option>
+        {Array.from({length: Math.max(states.length, Number(stateCountFilter))}, (_, i) => i + 1).map(n =>
+          <option key={n} value={n}>{n} {n === 1 ? 'state' : 'states'}{!mobile && ' (' + (byStateCount.get(n)?.length || 0) + ')'}</option>
+        )}
+      </select>
+    </label>
+  );
 
   function startColResize(key, defaultW, e) {
     e.preventDefault(); e.stopPropagation();
@@ -2016,7 +2042,7 @@ export default function AdsTracking() {
 
   // ── Render ──────────────────────────────────────────────────────────────────
   if (mobile) return (
-    <MobileTracking adNames={visibleAdNames} grid={grid} states={states} stateLabel={accountLabel}
+    <MobileTracking stateCountControl={stateCountControl} adNames={visibleAdNames} grid={grid} states={states} stateLabel={accountLabel}
       createdOf={name => firstCreated[memberToCanonical[name] || name]}
       leadsSince={rangeAds ? `${rangeStart} to ${rangeEnd}` : leadCutoffEnabled ? leadCutoffDate : 'all time'}
       lastSync={lastSync ? timeAgo(lastSync) : null} syncing={syncing} onSync={() => sync(false)} loading={leadCutoffLoading} />
@@ -2203,6 +2229,7 @@ export default function AdsTracking() {
             style={{ fontSize: 12, padding: '5px 10px', border: 'none', background: 'transparent', color: 'var(--text)', outline: 'none', minWidth: 180 }}
           />
         </div>
+        {stateCountControl}
         {filterTags.length > 0 && (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
@@ -2230,7 +2257,7 @@ export default function AdsTracking() {
       {/* Grid stats */}
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          {(filterTags.length > 0 || hideCityAds) ? `${visibleAdNames.length} of ${adNames.length} ads` : `${adNames.length} unique ads`}
+          {(stateCountFilter || filterTags.length > 0 || hideCityAds) ? `${visibleAdNames.length} of ${adNames.length} ads` : `${adNames.length} unique ads`}
           {deletedAds.size > 0 && ` · ${deletedAds.size} hidden`}
           {(rangeStart && rangeEnd) && ` · ${rangeStart} – ${rangeEnd}`}
         </span>
