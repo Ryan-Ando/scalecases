@@ -171,3 +171,14 @@ export function replayPotential({ads,daily,canonical={},stateOf,states,goals=def
   return {cutoff,bins,transfers:[...transfers.values()].sort((a,b)=>b.n-a.n)};
 
 }
+
+// Meta's structure response omits performance entirely. A real zero result
+// from an insights response is still data and must stay distinct from missing.
+export function mergeAdStructure(previous, incoming) {
+  const byId=new Map(previous.map(a=>[a.id,a]));
+  return incoming.map(a=>({...byId.get(a.id),...a}));
+}
+
+export function hasRankingData(ads) {
+  return ads.some(a=>Number(a.spend)>0 && a.results!=null);
+}

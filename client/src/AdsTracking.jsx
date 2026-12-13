@@ -1,4 +1,4 @@
-import {rankCreatives,replayPotential} from './creativePotential.js';
+import {rankCreatives,replayPotential,mergeAdStructure,hasRankingData} from './creativePotential.js';
 import {PotentialTools,PotentialDialog,Score} from './CreativePotential.jsx';
 import CreativeLibrary from './CreativeLibrary.jsx';
 import { queueLaunch, unqueueLaunch, openLauncher, useLaunchQueue } from './launchBus.js';
@@ -1052,6 +1052,7 @@ export default function AdsTracking() {
     setLastSync(syncTime);
     setDeletedAds(new Set(deleted || []));
     setMergeGroups(merges || []);
+    return ads;
   }
 
   // ── Cases fetch — loads from cache instantly, re-fetches from API if stale ───
@@ -1166,7 +1167,7 @@ export default function AdsTracking() {
         existingAds.filter(a => (a.results || 0) > 0).map(a => [a.id, a.results])
       );
       const mergedAds = ads.map(a =>
-        ads.incomplete && existingAdsById.has(a.id) ? existingAdsById.get(a.id) :
+        ads.incomplete && existingAdsById.get(a.id)?.results != null ? existingAdsById.get(a.id) :
         (a.results || 0) === 0 && existingResultsById[a.id]
           ? { ...a, results: existingResultsById[a.id] }
           : a
@@ -1205,10 +1206,10 @@ export default function AdsTracking() {
   useEffect(() => {
     dbClearStore('sheetImport').catch(() => {});
     dbSetMeta('trackingColumns', null).catch(() => {});
-    loadFromDB().then(async () => {
+    loadFromDB().then(async cachedAds => {
       const ts    = await dbGetMeta('lastSync');
       const stale = !ts || (Date.now() - new Date(ts).getTime() > 24 * 3600 * 1000);
-      if (stale) sync();
+      if (stale || !hasRankingData(cachedAds)) sync();
     });
   }, []);
 
@@ -1237,7 +1238,8 @@ export default function AdsTracking() {
       // Merge into fbAds — preserves existing spend/results for ads that come back,
       // while keeping stale data for any accounts that failed
       if (data.ads?.length) {
-        await dbUpsert('fbAds', data.ads);
+        const previous=await dbGetAll('fbAds');
+        await dbUpsert('fbAds', mergeAdStructure(previous,data.ads));
         // Reload allAds from DB so the grid updates immediately
         const fresh = await dbGetAll('fbAds');
         setAllAds(fresh);
@@ -1758,18 +1760,21 @@ export default function AdsTracking() {
   const [target,setTarget]=useState('');
   const [opportunity,setOpportunity]=useState('');
   const [explanation,setExplanation]=useState(null);
+  const rankingReady=useMemo(()=>hasRankingData(allAds),[allAds]);
   const rankingInput=useMemo(()=>({
     ads:allAds, canonical:memberToCanonical, stateOf:a=>extractState(a.campaignName),
     daily:allAdDailyInsights, states, hidden:deletedAds
   }),[allAds,memberToCanonical,allAdDailyInsights,states,deletedAds]);
-  const potential=useMemo(()=>rankCreatives({...rankingInput,target}),[rankingInput,target]);
+  const potential=useMemo(()=>rankingReady ? rankCreatives({...rankingInput,target}) : new Map(),[rankingReady,rankingInput,target]);
   const replay=useMemo(()=>explanation===''?replayPotential(rankingInput):null,[explanation,rankingInput]);
   function changeOpportunity(st,mode) {
     setTarget(st);
     setOpportunity(mode);
     if (st || mode) {setSortKey('potential');setSortDir('desc');}
   }
-  const opportunityTools=<>
+  const opportunityTools=!rankingReady ? <small role="status">
+    {syncing || !allAds.length ? 'Loading potential scores from Meta history...' : 'Potential unavailable. Synced ads have no spend and results. Retry Sync Now.'}
+  </small> : <>
     <PotentialTools states={states} target={target} mode={opportunity} change={changeOpportunity}
       reset={()=>changeOpportunity('','')} explain={()=>setExplanation('')}/>
     {explanation!==null && (explanation==='' || potential.has(explanation)) &&
@@ -1878,6 +1883,7 @@ export default function AdsTracking() {
   const matchingAdNames = useMemo(() => {
     const base = sortedAdNames.filter(n=>{
       if (hideCityAds && isCityAd(n)) return false;
+      if (!rankingReady) return true;
       const item=potential.get(n);
       return (!target || item?.available.includes(target)) && (!opportunity || item?.tags.includes(opportunity));
     });
@@ -1889,7 +1895,7 @@ export default function AdsTracking() {
         ? tags.some(t => n.includes(t))
         : tags.every(t => n.includes(t));
     });
-  }, [sortedAdNames, filterTags, filterMode, hideCityAds, target, opportunity, potential]);
+  }, [sortedAdNames, filterTags, filterMode, hideCityAds, target, opportunity, potential, rankingReady]);
 
   // Use the same all-history, merged state membership as the unused-state sort.
   const byStateCount = useMemo(() => {

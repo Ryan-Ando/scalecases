@@ -95,7 +95,11 @@ router.post('/:store', (req, res) => {
     const id = r?.id;
     if (id == null || (typeof id !== 'string' && typeof id !== 'number')) continue;
     const { _rev, _deleted, ...rest } = r;
-    s.records.set(String(id), { ...rest, id, _rev: ++s.rev });
+    // Older clients send only structure fields on a metadata refresh.
+    // Never let those erase lifetime insights or revive a deleted payload.
+    const previous = req.params.store === 'fbAds' && rest.results == null && rest.spend == null
+      ? s.records.get(String(id)) : null;
+    s.records.set(String(id), { ...(previous?._deleted ? null : previous), ...rest, id, _rev: ++s.rev });
     n++;
   }
   if (n) { s.updatedAt = new Date().toISOString(); scheduleFlush(req.params.store); }

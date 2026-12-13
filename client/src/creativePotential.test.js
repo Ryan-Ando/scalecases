@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {identify,rankCreatives,replayPotential} from './creativePotential.js';
+import {mergeAdStructure,hasRankingData,identify,rankCreatives,replayPotential} from './creativePotential.js';
 
 const stem='0511-FB SC 3 ';
 const name=variant=>stem+variant+'-1-img';
@@ -72,4 +72,17 @@ test('an active copy prevents a stale winner from being recommended for a revisi
  const copy={...old,id:'newest',status:'ACTIVE',name:old.name+' - Copy'};
  assert.ok(rank([old]).get(old.name).tags.includes('Worth revisiting'));
  assert.ok(!rank([old,copy]).get(old.name).tags.includes('Worth revisiting'));
+});
+
+test('metadata sync keeps spend and results by ID even across renames',()=>{
+ const metadata=[{id:neck.id,name:neck.name,status:'PAUSED'}, {id:back.id,name:back.name}, {id:'new',name:neck.name}];
+ assert.equal(hasRankingData(metadata),false);
+ const merged=mergeAdStructure([neck,back],metadata);
+ assert.equal(hasRankingData(merged),true);
+ assert.equal(merged[0].status,'PAUSED');
+ assert.equal(merged[0].spend,1200);
+ assert.equal(merged[1].results,0);
+ assert.equal(merged[2].spend,undefined);
+ assert.ok(rank(merged).get(back.name).score>50);
+ assert.equal(mergeAdStructure([neck],[{id:neck.id,name:'renamed'}])[0].results,9);
 });
