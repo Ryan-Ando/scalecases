@@ -1,3 +1,5 @@
+import {rankCreatives,replayPotential} from './creativePotential.js';
+import {PotentialTools,PotentialDialog,Score} from './CreativePotential.jsx';
 import CreativeLibrary from './CreativeLibrary.jsx';
 import { queueLaunch, unqueueLaunch, openLauncher, useLaunchQueue } from './launchBus.js';
 import { MobileTracking } from './MobileViews.jsx';
@@ -1753,8 +1755,34 @@ export default function AdsTracking() {
     return map;
   }, [lastUsedGrid]);
 
+  const [target,setTarget]=useState('');
+  const [opportunity,setOpportunity]=useState('');
+  const [explanation,setExplanation]=useState(null);
+  const rankingInput=useMemo(()=>({
+    ads:allAds, canonical:memberToCanonical, stateOf:a=>extractState(a.campaignName),
+    daily:allAdDailyInsights, states, hidden:deletedAds
+  }),[allAds,memberToCanonical,allAdDailyInsights,states,deletedAds]);
+  const potential=useMemo(()=>rankCreatives({...rankingInput,target}),[rankingInput,target]);
+  const replay=useMemo(()=>explanation===''?replayPotential(rankingInput):null,[explanation,rankingInput]);
+  function changeOpportunity(st,mode) {
+    setTarget(st);
+    setOpportunity(mode);
+    if (st || mode) {setSortKey('potential');setSortDir('desc');}
+  }
+  const opportunityTools=<>
+    <PotentialTools states={states} target={target} mode={opportunity} change={changeOpportunity}
+      reset={()=>changeOpportunity('','')} explain={()=>setExplanation('')}/>
+    {explanation!==null && (explanation==='' || potential.has(explanation)) &&
+      <PotentialDialog item={potential.get(explanation)} close={()=>setExplanation(null)} replay={replay}/>}
+  </>;
+
   const sortedAdNames = useMemo(() => {
     return [...adNames].sort((a, b) => {
+      if (sortKey==='potential') {
+        const x=potential.get(a), y=potential.get(b);
+        if (!x || !y) return Number(!!y)-Number(!!x);
+        return (x.score-y.score)*(sortDir==='asc'?1:-1) || y.total.leads-x.total.leads || a.localeCompare(b);
+      }
       // Unused-first state sort: ads never run in this state on top (by total
       // leads), then ads already run there (by leads in this state)
       if (sortKey.startsWith('unused:')) {
@@ -1845,10 +1873,14 @@ export default function AdsTracking() {
       if (av > bv) return sortDir === 'asc' ?  1 : -1;
       return 0;
     });
-  }, [adNames, sortKey, sortDir, grid, caseGrid, spendGrid, firstUsed, states, usedInState, lastUsedByAd, lastUsedGrid, reuseMonths]);
+  }, [adNames, potential, sortKey, sortDir, grid, caseGrid, spendGrid, firstUsed, states, usedInState, lastUsedByAd, lastUsedGrid, reuseMonths]);
 
   const matchingAdNames = useMemo(() => {
-    const base = hideCityAds ? sortedAdNames.filter(n => !isCityAd(n)) : sortedAdNames;
+    const base = sortedAdNames.filter(n=>{
+      if (hideCityAds && isCityAd(n)) return false;
+      const item=potential.get(n);
+      return (!target || item?.available.includes(target)) && (!opportunity || item?.tags.includes(opportunity));
+    });
     if (!filterTags.length) return base;
     const tags = filterTags.map(t => t.toLowerCase());
     return base.filter(name => {
@@ -1857,7 +1889,7 @@ export default function AdsTracking() {
         ? tags.some(t => n.includes(t))
         : tags.every(t => n.includes(t));
     });
-  }, [sortedAdNames, filterTags, filterMode, hideCityAds]);
+  }, [sortedAdNames, filterTags, filterMode, hideCityAds, target, opportunity, potential]);
 
   // Use the same all-history, merged state membership as the unused-state sort.
   const byStateCount = useMemo(() => {
@@ -2042,7 +2074,8 @@ export default function AdsTracking() {
 
   // ── Render ──────────────────────────────────────────────────────────────────
   if (mobile) return (
-    <MobileTracking stateCountControl={stateCountControl} adNames={visibleAdNames} grid={grid} states={states} stateLabel={accountLabel}
+    <MobileTracking stateCountControl={<>{stateCountControl}{opportunityTools}</>}
+      potential={potential} openScore={setExplanation} rankFirst={sortKey==='potential'} releaseSort={()=>setSortKey('date')} discover={!!(opportunity||target)} adNames={visibleAdNames} grid={grid} states={states} stateLabel={accountLabel}
       createdOf={name => firstCreated[memberToCanonical[name] || name]}
       leadsSince={rangeAds ? `${rangeStart} to ${rangeEnd}` : leadCutoffEnabled ? leadCutoffDate : 'all time'}
       lastSync={lastSync ? timeAgo(lastSync) : null} syncing={syncing} onSync={() => sync(false)} loading={leadCutoffLoading} />
@@ -2254,10 +2287,11 @@ export default function AdsTracking() {
         )}
       </div>
 
+      {opportunityTools}
       {/* Grid stats */}
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          {(stateCountFilter || filterTags.length > 0 || hideCityAds) ? `${visibleAdNames.length} of ${adNames.length} ads` : `${adNames.length} unique ads`}
+          {(target || opportunity || stateCountFilter || filterTags.length > 0 || hideCityAds) ? `${visibleAdNames.length} of ${adNames.length} ads` : `${adNames.length} unique ads`}
           {deletedAds.size > 0 && ` · ${deletedAds.size} hidden`}
           {(rangeStart && rangeEnd) && ` · ${rangeStart} – ${rangeEnd}`}
         </span>
@@ -2361,6 +2395,7 @@ export default function AdsTracking() {
         </button>
       </div>
 
+      {adNames.length>0 && !visibleAdNames.length && <p>No creatives match these filters. Try another state or clear a filter.</p>}
       {adNames.length === 0 ? (
         <div className="empty">
           <div className="empty-icon">📊</div>
@@ -2375,6 +2410,7 @@ export default function AdsTracking() {
             <colgroup>
               {selecting && <col style={{ width: 32 }} />}
               <col style={{ width: colWidths.adName ?? 240 }} />
+              <col style={{ width: 136 }} />
               <col style={{ width: colWidths.date  ?? 90 }} />
               <col style={{ width: colWidths.lastUsed ?? 90 }} />
               <col style={{ width: colWidths.spend ?? 80 }} />
@@ -2390,6 +2426,9 @@ export default function AdsTracking() {
                 <th className="tracking-th-ad tracking-th-sortable" onClick={() => handleSort('name')}>
                   Ad Name {sortKey === 'name' && <SortArrow dir={sortDir} />}
                   <div className="col-resize-handle" onMouseDown={e => startColResize('adName', 240, e)} />
+                </th>
+                <th className="tracking-th-state tracking-th-sortable" aria-sort={sortKey==='potential'?(sortDir==='desc'?'descending':'ascending'):'none'}>
+                  <button type="button" style={{background:'none',border:0,color:'inherit',cursor:'pointer',font:'inherit'}} onClick={()=>handleSort('potential')}>Potential {sortKey==='potential' && <SortArrow dir={sortDir} />}</button>
                 </th>
                 <th className="tracking-th-state tracking-th-sortable" onClick={() => handleSort('date')}>
                   Date Created {sortKey === 'date' && <SortArrow dir={sortDir} />}
@@ -2560,6 +2599,7 @@ export default function AdsTracking() {
                       </div>
                       <div className="row-resize-handle" onMouseDown={e => startRowResize(adName, e)} />
                     </td>
+                    <td className="tracking-td-total"><Score item={potential.get(adName)} open={setExplanation}/></td>
                     <td className="tracking-td-date">{fmtDateNum(firstUsed[adName])}</td>
                     <td className="tracking-td-date">
                       {lastUsedByAd[adName]?.active
@@ -2626,6 +2666,7 @@ export default function AdsTracking() {
               <tr>
                 {selecting && <td />}
                 <td className="tracking-td-ad tracking-tfoot-label">Total</td>
+                <td />
                 <td className="tracking-td-date tracking-tfoot-label" />
                 <td className="tracking-td-date tracking-tfoot-label" />
                 {(() => {

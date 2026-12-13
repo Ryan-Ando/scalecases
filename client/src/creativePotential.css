@@ -1,0 +1,22 @@
+.cp-tools,.cp-tools label,.cp-dialog header,.cp-line,.cp-summary {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.cp-tools {font-size:12px;margin:6px 0 10px;color:var(--text-muted)}
+.cp-tools select,.cp-tools button,.cp-dialog button {font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:6px 9px;cursor:pointer}
+.cp-tools small {font-size:11px}
+.cp-score {font:inherit;display:inline-flex;align-items:center;gap:5px;background:none;border:0;cursor:pointer;color:var(--text);padding:3px;white-space:nowrap}
+.cp-score b {background:#8397b126;border-radius:6px;padding:3px 6px;font-size:13px}
+.cp-score span {font-size:10px;color:var(--text-muted)}
+.cp-score[data-tone=good] b {background:#26bc7c32}
+.cp-score[data-tone=poor] b {background:#f2786333}
+.cp-score:hover b {text-decoration:underline}
+.cp-dialog {color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:14px;width:min(540px,92vw);padding:0;max-height:85dvh;font:14px/1.5 system-ui;overflow-wrap:anywhere}
+.cp-dialog::backdrop {background:#05121bb3}
+.cp-dialog>div {padding:0 20px 20px}
+.cp-dialog header {position:sticky;top:0;background:var(--surface);padding:14px 0;justify-content:space-between;border-bottom:1px solid var(--border)}
+.cp-dialog h2 {font-size:18px}
+.cp-dialog h3,.cp-dialog summary {font-size:14px;margin:18px 0 6px;font-weight:650}
+.cp-dialog small {color:var(--text-muted)}
+.cp-dialog summary {cursor:pointer}
+.cp-line,.cp-cousin {justify-content:space-between;border-bottom:1px solid var(--border);padding:6px 0}
+.cp-summary {background:#21a67119;padding:12px;border-radius:9px}
+.cp-summary strong {font-size:21px}
+.cp-summary b {margin-left:auto}

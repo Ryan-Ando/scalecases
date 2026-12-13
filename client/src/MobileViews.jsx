@@ -1,3 +1,4 @@
+import { Score } from './CreativePotential.jsx';
 // Phone layouts for the law site's tabs. The desktop tabs compute everything as before and hand
 // their results here when the screen is narrow, so the numbers match the desktop exactly.
 import { Fragment, useState } from 'react';
@@ -17,19 +18,21 @@ function stored(key, fallback) { try { return JSON.parse(localStorage.getItem(ke
 function store(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage blocked */ } }
 
 // ── Ads Tracking: ad name, date created, total leads in the chosen states ──────────────
-export function MobileTracking({ stateCountControl, adNames, grid, createdOf, states, stateLabel, leadsSince, lastSync, syncing, onSync, loading }) {
+export function MobileTracking({ stateCountControl, potential, openScore, rankFirst, releaseSort, discover, adNames, grid, createdOf, states, stateLabel, leadsSince, lastSync, syncing, onSync, loading }) {
   const [picked, setPicked] = useState(() => stored('mobileTrackingStates', []));   // [] = all states
   const [sort, setSort] = useState(() => stored('mobileTrackingSort', 'leads'));
+  const order=rankFirst?'potential':sort;
   const [query, setQuery] = useState('');
-  const [showZero, setShowZero] = useState(false);
+  const [showZero, setShowZero] = useState(null);
+  const includeZero = showZero ?? discover;
   const chosen = picked.filter(s => states.includes(s));
   const active = chosen.length ? chosen : states;
   const toggle = st => { const next = chosen.includes(st) ? chosen.filter(s => s !== st) : [...chosen, st]; setPicked(next); store('mobileTrackingStates', next); };
   const q = query.trim().toLowerCase();
   const rows = adNames
       .map(name => ({ name, created: createdOf(name), leads: active.reduce((s, st) => s + (grid[name]?.[st] || 0), 0) }))
-      .filter(r => (showZero || r.leads > 0) && (!q || r.name.toLowerCase().includes(q)))
-      .sort(sort === 'newest' ? (a, b) => (b.created || '').localeCompare(a.created || '') || b.leads - a.leads
+      .filter(r => (includeZero || r.leads > 0) && (!q || r.name.toLowerCase().includes(q)))
+      .sort(order==='potential' ? (a,b)=>(potential.get(b.name)?.score ?? -1)-(potential.get(a.name)?.score ?? -1) : order === 'newest' ? (a, b) => (b.created || '').localeCompare(a.created || '') || b.leads - a.leads
         : (a, b) => b.leads - a.leads || (b.created || '').localeCompare(a.created || ''));
   const total = rows.reduce((s, r) => s + r.leads, 0);
 
@@ -47,7 +50,8 @@ export function MobileTracking({ stateCountControl, adNames, grid, createdOf, st
       </div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
         <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search ads" style={input} />
-        <select value={sort} onChange={e => { setSort(e.target.value); store('mobileTrackingSort', e.target.value); }} style={{ ...input, width: 'auto' }}>
+        <select value={order} onChange={e => { releaseSort(); setSort(e.target.value); store('mobileTrackingSort', e.target.value); }} style={{ ...input, width: 'auto' }}>
+          <option value="potential">Potential</option>
           <option value="leads">Most leads</option>
           <option value="newest">Newest</option>
         </select>
@@ -55,7 +59,7 @@ export function MobileTracking({ stateCountControl, adNames, grid, createdOf, st
       <div style={{ display: 'flex', alignItems: 'center', ...muted, marginBottom: 6 }}>
         <span>{rows.length} ads · {total.toLocaleString()} leads</span>
         <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
-          <input type="checkbox" checked={showZero} onChange={e => setShowZero(e.target.checked)} /> show 0-lead ads
+          <input type="checkbox" checked={includeZero} onChange={e => setShowZero(e.target.checked)} /> show 0-lead ads
         </label>
       </div>
       {loading && !adNames.length && <div style={muted}>Loading…</div>}
@@ -64,6 +68,7 @@ export function MobileTracking({ stateCountControl, adNames, grid, createdOf, st
           <div key={r.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderTop: i ? '1px solid var(--border)' : 'none' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>{r.name}</div>
+              <Score item={potential.get(r.name)} open={openScore}/>
               <div style={muted}>{r.created ? `created ${r.created}` : 'created —'}</div>
             </div>
             <div style={{ fontSize: 17, fontWeight: 700, minWidth: 36, textAlign: 'right' }}>{r.leads}</div>
