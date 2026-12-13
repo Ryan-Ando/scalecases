@@ -5,6 +5,7 @@
 // login (requireLogin in auth.js) guards these routes; because they create live Meta objects they
 // stay off until APP_PASSWORD is set, instead of being open like the rest of an unprotected site.
 
+import { metaAccounts } from '../admanageAccounts.js';
 import { Router } from 'express';
 import fetch from 'node-fetch';
 import crypto from 'crypto';
@@ -55,8 +56,7 @@ function directory(force) {
   return loading;
 }
 async function loadDirectory() {
-  const accounts = ((await am('/v1/adaccounts')).data || [])
-    .filter(a => ['meta', 'facebook'].includes(a.type) && a.workspaceId);
+  const accounts = await metaAccounts(am);
   const campaigns = [];
   for (const a of accounts) {
     for (let page = 1; page < 20; page++) {
