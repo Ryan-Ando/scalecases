@@ -18,6 +18,7 @@ app.use(express.urlencoded({ extended: true, limit: '30mb' }));
 
 app.use('/api', requireLogin);
 app.use('/api/auth', authRoutes);
+app.use('/api/widget', (await import('./routes/widget.js')).default);   // keyed read-only data for home-screen widgets
 app.use('/api/facebook', facebookRoutes);
 app.use('/api/state', stateRoutes);
 

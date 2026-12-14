@@ -38,6 +38,16 @@ export function createMvaRouter({
     }
   });
 
+  // The keyed widget link for the logged-in user to paste into the Claude app or Scriptable.
+  router.get('/widget-link', async (req, res) => {
+    const { widgetKey } = await import('./auth.js');
+    const proto = req.get('x-forwarded-proto') || req.protocol;
+    const base = process.env.PUBLIC_SERVER_URL || `${proto}://${req.get('host')}`;
+    const url = `${base}/api/widget/hyros-state-cpl?key=${widgetKey()}`;
+    res.set('Cache-Control', 'no-store');
+    res.json({ url, text: url + '&format=text' });
+  });
+
   router.get('/dashboard', (_req, res) => {
     const doc = readJson(path.join(root(), 'dashboard.json'), null);
     res.set('Cache-Control', 'no-store');

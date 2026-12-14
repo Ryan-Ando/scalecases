@@ -136,6 +136,29 @@ export async function runStateCpl({ now = new Date(), dir, request, wait } = {})
 
 // GET  /api/mva/hyros-state-cpl          -> last result; starts a refresh when older than 10 min
 // POST /api/mva/hyros-state-cpl/refresh  -> 202 started, 409 running, 429 inside the cooldown
+// The last result, and a background refresh when it is older than staleMs. Used by the
+// logged-in route and by the keyed widget route.
+export function snapshot({ run = () => runStateCpl(), root = () => mvaRoot(), now = () => Date.now(), cooldownMs = COOLDOWN_MS, staleMs = STALE_MS } = {}) {
+  const doc = readJson(filePath(root()), null);
+  const age = doc?.generatedAt ? now() - Date.parse(doc.generatedAt) : Infinity;
+  if (!running && age > staleMs && (!doc?.lastRun || doc.lastRun.ok || now() - Date.parse(doc.lastRun.at) > cooldownMs)) {
+    Promise.resolve().then(run).catch(error => console.error('[mva state-cpl]', error.message));
+  }
+  return { ...(doc || { ok: false }), running, startedAt: running ? startedAt : null, lastError: lastError || (doc?.lastRun?.ok === false ? doc.lastRun.error : null) };
+}
+
+// Plain-text version of the same numbers, easy for a widget builder to read.
+export function textSummary(doc) {
+  if (!doc?.generatedAt) return 'Hyros CPL by state: no report yet' + (doc?.lastError ? ' (' + doc.lastError + ')' : '') + '.';
+  const money = v => v == null ? 'n/a' : '$' + Math.round(v).toLocaleString('en-US');
+  const line = (name, row) => `${name}: today CPL ${money(row.d1?.cpl)} (${row.d1?.leads ?? 0} leads, ${money(row.d1?.spend)} spend); last 5 days CPL ${money(row.d5?.cpl)} (${row.d5?.leads ?? 0} leads, ${money(row.d5?.spend)} spend)`;
+  const out = [`Hyros CPL by state, updated ${doc.generatedAt}. Windows (Pacific): today ${doc.windows?.d1?.start}; last 5 days ${doc.windows?.d5?.start} to ${doc.windows?.d5?.end}. Hyros ad spend / Hyros Last Click leads.`];
+  for (const row of doc.states || []) if (row.d5?.spend > 0 || row.d5?.leads > 0 || row.d1?.spend > 0 || row.d1?.leads > 0) out.push(line(row.state + (doc.goals?.[row.state] ? ` (goal ${money(doc.goals[row.state])})` : ''), row));
+  if (doc.all) out.push(line('All states', doc.all));
+  if (doc.spendAvailable === false) out.push('Note: Hyros returned no spend field.');
+  return out.join('\n');
+}
+
 export function createStateCplRouter({ run = () => runStateCpl(), root = () => mvaRoot(), now = () => Date.now(), cooldownMs = COOLDOWN_MS, staleMs = STALE_MS } = {}) {
   const router = Router();
   let lastManual = 0;
@@ -143,11 +166,8 @@ export function createStateCplRouter({ run = () => runStateCpl(), root = () => m
     Promise.resolve().then(run).catch(error => console.error('[mva state-cpl]', error.message));
   };
   router.get('/', (_req, res) => {
-    const doc = readJson(filePath(root()), null);
-    const age = doc?.generatedAt ? now() - Date.parse(doc.generatedAt) : Infinity;
-    if (!running && age > staleMs && (!doc?.lastRun || doc.lastRun.ok || now() - Date.parse(doc.lastRun.at) > cooldownMs)) start();
     res.set('Cache-Control', 'no-store');
-    res.json({ ...(doc || { ok: false }), running, startedAt: running ? startedAt : null, lastError: lastError || (doc?.lastRun?.ok === false ? doc.lastRun.error : null) });
+    res.json(snapshot({ run, root, now, cooldownMs, staleMs }));
   });
   router.post('/refresh', (_req, res) => {
     if (running) return res.status(409).json({ ok: false, reason: 'already running', running: true, startedAt });

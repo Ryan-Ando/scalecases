@@ -13,6 +13,13 @@ function makeToken(password) {
   return crypto.createHmac('sha256', password).update('scalecases-login').digest('hex');
 }
 
+// Read-only key for home-screen widgets (Claude app, Scriptable) that cannot send headers.
+// Derived from the password with a different label, so it never equals the login token.
+export function widgetKey() {
+  const password = process.env.APP_PASSWORD;
+  return password ? crypto.createHmac('sha256', password).update('scalecases-widget').digest('hex').slice(0, 32) : 'open';
+}
+
 function tokenOk(req) {
   const expected = process.env.APP_PASSWORD;
   if (!expected) return true; // no password set = open access
@@ -30,7 +37,7 @@ export function internalAuthHeaders() {
 }
 
 // Calls from outside a browser can't log in; they keep working without the token
-const PUBLIC = ['/auth/', '/digest/telegram', '/hyros/webhook'];
+const PUBLIC = ['/auth/', '/digest/telegram', '/hyros/webhook', '/widget/'];   // /widget/* checks its own key
 
 // Mounted on /api: every route needs the login token once APP_PASSWORD is set
 export function requireLogin(req, res, next) {

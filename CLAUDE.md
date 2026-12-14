@@ -85,5 +85,8 @@ imports routes/hyros, sheets, ghl, digest or facebook (tests/mva-isolation.test.
   leads by state for today and the last 5 Pacific days; the server refreshes when older than 10
   min. Shown as a card at the top of the Mva Ads Bot tab and as an iOS home-screen widget via the
   Scriptable app (`client/public/widgets/hyros-cpl.js`, installer `widgets/install.js`; login token
-  kept in the iOS Keychain).
+  kept in the iOS Keychain). For the Claude app's own Home Screen widgets (beta since 2026-12-14),
+  which cannot send headers, `GET /api/widget/hyros-state-cpl?key=<widgetKey()>` (`&format=text`
+  for plain text) is public except for its key (HMAC of APP_PASSWORD, label `scalecases-widget`);
+  "Copy widget link" on the card fetches it from `/api/mva/widget-link`.
 - Client mva tests use node:test, not vitest: `node --test client/src/*.test.js`.

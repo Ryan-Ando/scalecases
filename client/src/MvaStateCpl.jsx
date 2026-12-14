@@ -29,6 +29,7 @@ export default function MvaStateCpl() {
   const [doc, setDoc] = useState(null);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState('');
   const alive = useRef(true);
 
   async function load() {
@@ -49,6 +50,19 @@ export default function MvaStateCpl() {
       await fetch(`${BASE}/api/mva/hyros-state-cpl/refresh`, { method: 'POST' });
     } catch { /* the poll below reports the outcome */ }
     setTimeout(() => { setBusy(false); load(); }, 4000);
+  }
+
+  // The keyed read-only link for the Claude app widget builder or Scriptable.
+  async function copyLink() {
+    try {
+      const response = await fetch(`${BASE}/api/mva/widget-link`);
+      const { text } = await response.json();
+      await navigator.clipboard.writeText(text);
+      setCopied('Widget link copied. Paste it into the Claude app when it asks where to get the data.');
+    } catch (error) {
+      setCopied('Could not copy the link: ' + error.message);
+    }
+    setTimeout(() => setCopied(''), 6000);
   }
 
   useEffect(() => {
@@ -75,8 +89,12 @@ export default function MvaStateCpl() {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
         <h2 style={{ fontSize: 15, margin: 0 }}>Hyros CPL by state</h2>
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Hyros ad spend divided by Hyros Last Click leads. Same report as the decisions. No Meta.</span>
+        <button type="button" onClick={copyLink} title="Read-only link with a key, for the Claude app's Home Screen widgets or the Scriptable widget"
+          style={{ marginLeft: 'auto', padding: '4px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text)', fontSize: 12, cursor: 'pointer' }}>
+          Copy widget link
+        </button>
         <button type="button" onClick={refresh} disabled={waiting}
-          style={{ marginLeft: 'auto', padding: '4px 10px', borderRadius: 6, border: '1px solid #3b82f6', background: waiting ? 'transparent' : '#2563eb', color: waiting ? 'var(--text-muted)' : '#fff', fontSize: 12, fontWeight: 600, cursor: waiting ? 'not-allowed' : 'pointer' }}>
+          style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid #3b82f6', background: waiting ? 'transparent' : '#2563eb', color: waiting ? 'var(--text-muted)' : '#fff', fontSize: 12, fontWeight: 600, cursor: waiting ? 'not-allowed' : 'pointer' }}>
           {waiting ? 'Refreshing' : 'Refresh'}
         </button>
       </div>
@@ -111,7 +129,7 @@ export default function MvaStateCpl() {
           </tbody>
         </table>
       </div>
-      <div role="status" style={{ fontSize: 11, marginTop: 6, color: TONE[status.tone] || TONE.muted }}>{status.text}</div>
+      <div role="status" style={{ fontSize: 11, marginTop: 6, color: TONE[status.tone] || TONE.muted }}>{copied || status.text}</div>
     </section>
   );
 }
