@@ -69,3 +69,21 @@ plays no part; the ads live on the user's disk and rendering needs ffmpeg.
   state/default versions and, for files that already have the right disclaimer, through a
   `launch_only` worker job whose output is uploaded from staging (`/jobs/{id}/items/{i}/file`),
   never written to the library. Worker paths accept `{creative}/<relativePath>`.
+
+## Mva Ads Bot tab + Hyros report API (server/mva, Codex Dec 2026)
+Read-only decision dashboard (last tab, law only). A scheduler in the Render server rebuilds
+`DATA_DIR/mva-bot/dashboard.json` at 7,9,...,23 PT; the browser only reads files. The module never
+imports routes/hyros, sheets, ghl, digest or facebook (tests/mva-isolation.test.js enforces it).
+- **Three Hyros read paths now exist**: `mva/nativeLeads.js` (Hyros custom REPORTS API, LAST_CLICK,
+  the three "Leads ..." custom metrics; drives decisions and state totals when it succeeds),
+  `mva/hyrosRead.js` + `mva/leads.js` ("Rule L" reconstructed from lead click histories; fallback),
+  and `mva/trackingEvents.js` (lead journeys -> stage events; the Ads Tracking "Lead source"
+  dropdown). The Telegram digest still uses the old `routes/hyros.js` ledger. They count by
+  different rules, so per-ad numbers differ across the tab, Ads Tracking and the digest.
+- **Hyros spend** is read from the same report rows (`spendFromRow`, field recorded as
+  `spendField`). `mva/hyrosStateCpl.js` + `GET /api/mva/hyros-state-cpl` give Hyros spend / Hyros
+  leads by state for today and the last 5 Pacific days; the server refreshes when older than 10
+  min. Shown as a card at the top of the Mva Ads Bot tab and as an iOS home-screen widget via the
+  Scriptable app (`client/public/widgets/hyros-cpl.js`, installer `widgets/install.js`; login token
+  kept in the iOS Keychain).
+- Client mva tests use node:test, not vitest: `node --test client/src/*.test.js`.

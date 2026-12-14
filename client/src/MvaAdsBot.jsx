@@ -13,6 +13,7 @@ import { allStatesButton, allStatesRow, allStatesUpdated } from './mvaAllStates.
 
 import AdFeedbackMenu from './AdFeedbackMenu.jsx';
 import MvaHypotheses from './MvaHypotheses.jsx';
+import MvaStateCpl from './MvaStateCpl.jsx';
 import { FBCC_NOTE, WEBSITE_LEADS_ONLY_LABEL, fbccCell, fbccStateCell, fbccTag, isWebsiteLeadsOnly } from './mvaFbcc.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
@@ -562,6 +563,7 @@ export function MvaAdsBotView() {
         </div>
       </div>
       {loaded && <FreshnessBanner status={status} dashboard={doc} now={now} />}
+      <MvaStateCpl />
       {error && <div style={{ color: '#fb9292', marginBottom: 12 }}>{error}</div>}
       {doc && doc.ready === false && <div style={{ color: 'var(--text-muted)', marginBottom: 12 }}>No snapshot yet. The scheduler publishes the first one between 7:00 and 23:00 Pacific.</div>}
       {(doc?.unavailableAccounts || []).length > 0 && (

@@ -1,16 +1,34 @@
 // Hyros SOURCE is the Facebook ad set. AD is a separate breakdown and
 // must never be summed back into SOURCE. Use platform IDs, not Hyros link IDs.
-const columns = {
+export const columns = {
   '1125965718442560': ['Leads B2C PPL', 54659],
   '398928359758242': ['Leads Acc Con', 54670],
   '758516163121709': ['Leads Zemsky', 54672],
 };
-const accounts = new Map([
+export const accounts = new Map([
   ['B2C PPL','1125965718442560'],
   ['accident connect','398928359758242'],
   ['Zemsky & Salomon P.C.','758516163121709'],
 ]);
-const base = 'https://api.hyros.com/v1/api/v1.0/reports/';
+export const base = 'https://api.hyros.com/v1/api/v1.0/reports/';
+
+// Hyros ad spend on a report row. The field name is read from the live report,
+// so the first name that carries a number wins and is recorded on the row.
+export const SPEND_FIELDS = ['cost', 'adSpend', 'adspend', 'spend', 'adCost', 'totalCost'];
+export function spendFromRow(row) {
+  for (const field of SPEND_FIELDS) {
+    const value = row?.[field] ?? row?.metrics?.[field];
+    if (value != null && value !== '' && Number.isFinite(Number(value))) return { spend: Number(value), field };
+  }
+  return { spend: null, field: null };
+}
+
+// The custom lead metric that belongs to the row's own ad account.
+export function leadsFromRow(counts) {
+  const account = accounts.get(counts?.account);
+  const column = account && columns[account]?.[0];
+  return column && Number.isInteger(counts[column]) ? counts[column] : null;
+}
 const pending = new Map();
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -34,6 +52,7 @@ export async function reportRows(window, groupBy, request, wait = pause) {
     const report = result?.report;
     if (result?.status !== 'SUCCESSFUL' || !Array.isArray(report?.rows)) throw Error('Report unavailable');
     total ??= report.totalRows;
+    if (total === 0) return rows;   // an empty window (early morning) is a real zero, not a failure
     if (!Number.isInteger(total) || total < 1 || total !== report.totalRows ||
         report.rows.length !== Math.min(250, total - seen.size)) throw Error('Incomplete report');
     for (const row of report.rows) {
@@ -41,7 +60,8 @@ export async function reportRows(window, groupBy, request, wait = pause) {
       seen.add(String(row.id));
       if (row.adspendType !== 'FACEBOOK' || !row.adSpendId) continue;
       if (typeof row.adSpendId !== 'string' || rows.has(row.adSpendId)) throw Error('Ambiguous Meta ID');
-      const counts = { campaign: row.sourceCategory?.name, account: row.account?.name };
+      const { spend, field } = spendFromRow(row);
+      const counts = { campaign: row.sourceCategory?.name, account: row.account?.name, spend, spendField: field, fields: Object.keys(row) };
       for (const metric of row.customMetrics || []) {
         const name = metric.metricDTO?.name;
         if (!Object.values(columns).some(([label, id]) => label === name && id === metric.metricDTO.id)) continue;

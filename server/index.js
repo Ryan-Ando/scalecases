@@ -46,6 +46,7 @@ if (isLaw) {
   app.use('/api/mva/feedback', (await import('./mva/feedback.js')).default);   // Levi's per-ad notes (append-only)
   app.use('/api/mva/all-states', (await import('./mva/allStatesTotals.js')).default);   // bottom All-states row, its own refresh
   app.use('/api/mva/hypotheses', (await import('./mva/hypotheses.js')).default);   // unverified guesses about silent changes (display only)
+  app.use('/api/mva/hyros-state-cpl', (await import('./mva/hyrosStateCpl.js')).default);   // Hyros spend / Hyros leads by state, today and 5D
   startSchedules = () => {
     sheets.startSpendSchedule();
     digest.startCampaignCplSchedule();
