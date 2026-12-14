@@ -86,8 +86,9 @@ imports routes/hyros, sheets, ghl, digest or facebook (tests/mva-isolation.test.
   min. Shown as a card at the top of the Mva Ads Bot tab and as an iOS home-screen widget via the
   Scriptable app (`client/public/widgets/hyros-cpl.js`, installer `widgets/install.js`; login token
   kept in the iOS Keychain). For the Claude app's own Home Screen widgets (beta since 2026-12-14),
-  which cannot send headers and refuse URLs with `key=`, the data is served on an unlisted path
-  `GET /api/widget/u/<widgetKey()>/hyros-state-cpl.json|.txt` (also `?key=` form for scripts).
-  widgetKey() is an HMAC of APP_PASSWORD (label `scalecases-widget`), so changing the password
-  rotates the links. "Copy widget link" on the card fetches it from `/api/mva/widget-link`.
+  which cannot send headers and refuse any URL carrying a secret, the aggregate numbers are
+  **public by Levi's decision (2026-12-14)** at `GET /api/widget/public/hyros-state-cpl.json|.txt`
+  (state, goal, CPL, leads, spend, windows only; no ad names/ids). Keyed forms also exist for
+  scripts: `/api/widget/u/<widgetKey()>/…` and `?key=`; widgetKey() is an HMAC of APP_PASSWORD.
+  "Copy widget link" on the card fetches the public URL from `/api/mva/widget-link`.
 - Client mva tests use node:test, not vitest: `node --test client/src/*.test.js`.

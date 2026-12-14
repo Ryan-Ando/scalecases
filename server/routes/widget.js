@@ -11,6 +11,25 @@ import { Router } from 'express';
 import { widgetKey } from './auth.js';
 import { snapshot, textSummary } from '../mva/hyrosStateCpl.js';
 
+// Public form, no secret anywhere (Levi, Dec 14, 2026: the Claude app's widget builder refuses
+// any URL that carries a key). Only the aggregate state numbers are served: state, CPL, leads,
+// spend, goals, windows, timestamps. No ad names, no ids, no errors with internal detail.
+//   /api/widget/public/hyros-state-cpl.json
+//   /api/widget/public/hyros-state-cpl.txt
+export function publicView(doc) {
+  const cell = c => c ? { cpl: c.cpl == null ? null : Math.round(c.cpl * 100) / 100, leads: c.leads, spend: c.spend } : null;
+  if (!doc?.generatedAt) return { ok: false, generatedAt: null, windows: null, states: [], all: null, note: 'No report yet.' };
+  return {
+    ok: true,
+    generatedAt: doc.generatedAt,
+    windows: doc.windows || null,
+    goals: doc.goals || {},
+    states: (doc.states || []).map(row => ({ state: row.state, goal: doc.goals?.[row.state] ?? null, d1: cell(row.d1), d5: cell(row.d5) })),
+    all: doc.all ? { d1: cell(doc.all.d1), d5: cell(doc.all.d5) } : null,
+    note: doc.spendAvailable === false ? 'Hyros returned no spend field.' : 'Hyros ad spend / Hyros Last Click leads by campaign state, Pacific days: d1 = today, d5 = last 5 days including today.',
+  };
+}
+
 export function createWidgetRouter({ key = widgetKey, getSnapshot = snapshot } = {}) {
   const router = Router();
   const send = (res, format) => {
@@ -19,6 +38,13 @@ export function createWidgetRouter({ key = widgetKey, getSnapshot = snapshot } =
     if (format === 'text' || format === 'txt') return res.type('text/plain').send(textSummary(doc));
     res.json(doc);
   };
+  router.get('/public/hyros-state-cpl.:ext(json|txt)', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Access-Control-Allow-Origin', '*');
+    const doc = getSnapshot();
+    if (req.params.ext === 'txt') return res.type('text/plain').send(textSummary({ ...doc, lastError: null }));
+    res.json(publicView(doc));
+  });
   router.get('/u/:slug/hyros-state-cpl.:ext(json|txt)', (req, res) => {
     if (req.params.slug !== key()) return res.status(404).json({ error: 'Not found' });
     send(res, req.params.ext);

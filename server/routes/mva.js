@@ -46,7 +46,9 @@ export function createMvaRouter({
     const unlisted = `${base}/api/widget/u/${widgetKey()}/hyros-state-cpl`;
     res.set('Cache-Control', 'no-store');
     // json/text: unlisted paths with no key parameter (the Claude app refuses key= URLs).
-    res.json({ url: `${unlisted}.json`, json: `${unlisted}.json`, text: `${unlisted}.txt`, keyed: `${base}/api/widget/hyros-state-cpl?key=${widgetKey()}` });
+    // url/json/text: the public form with no secret (the Claude app refuses any URL with a key).
+    const pub = `${base}/api/widget/public/hyros-state-cpl`;
+    res.json({ url: `${pub}.json`, json: `${pub}.json`, text: `${pub}.txt`, unlisted: `${unlisted}.json`, keyed: `${base}/api/widget/hyros-state-cpl?key=${widgetKey()}` });
   });
 
   router.get('/dashboard', (_req, res) => {

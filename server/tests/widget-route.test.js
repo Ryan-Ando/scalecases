@@ -31,6 +31,12 @@ test('widget route refuses a bad key and serves JSON and text with the right key
     assert.equal((await fetch(`${base}/api/widget/u/wrong/hyros-state-cpl.json`)).status, 404);
     assert.equal((await (await fetch(`${base}/api/widget/u/k1/hyros-state-cpl.json`)).json()).all.d5.leads, 3);
     assert.ok((await (await fetch(`${base}/api/widget/u/k1/hyros-state-cpl.txt`)).text()).startsWith('Hyros CPL by state'));
+    const pub = await (await fetch(`${base}/api/widget/public/hyros-state-cpl.json`)).json();
+    assert.equal(pub.states[0].goal, 300);
+    assert.equal(pub.all.d5.cpl, 300);
+    assert.equal('lastError' in pub, false);
+    assert.equal('spendField' in pub, false);
+    assert.ok((await (await fetch(`${base}/api/widget/public/hyros-state-cpl.txt`)).text()).includes('CA (goal $300)'));
   });
 });
 
