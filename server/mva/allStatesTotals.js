@@ -1,3 +1,4 @@
+import { nativeLeads } from './nativeLeads.js';
 // The bottom "All states" row of the Mva Ads Bot tab (spend, Hyros leads and CPL for 5D, 3D
 // and 30D), refreshed on its own by Levi's "Refresh totals" button.
 //
@@ -10,10 +11,8 @@
 //   budgets  its own Hyros client (360-call cap) and its own Meta client (20-call cap).
 //   schedule none. It runs only when the button is pressed.
 //
-// Method (see report.md): Meta campaign-level spend, all statuses, for d5/d3/d30, plus the same
-// Hyros lead loading as the main path (44-day join-date list at 250 per page, clicks 50 leads per
-// call) and the same crediting rule (Rule L, leads.js). The row is computeStateTotals(...).all,
-// so it equals the sum of the per-state rows for the same leads and spend.
+// Native SOURCE counts and all-status Meta spend. The independent click
+// cache remains available for fallback if the report cannot be completed.
 import path from 'path';
 import { Router } from 'express';
 import { loadConfig } from './config.js';
@@ -81,18 +80,19 @@ export async function runAllStatesRefresh({ now = new Date(), dir, metaClient, h
     writeJson(files.leads, loaded.cache);
 
     const leads = loaded.cache.leads.filter(lead => lead.fetchedAt);
-    const st = computeStateTotals({ totals, active: {}, leads, windows, now, hyros: loaded.statuses });
+    const native = hyrosClient ? null : await nativeLeads({ windows, sets: totals.adsets, summaryOnly: true });
+    const st = computeStateTotals({ native, totals, active: {}, leads, windows, now, hyros: loaded.statuses });
     const hyros = hyrosSummary(loaded.statuses, loaded.list);
     const result = {
       ok: true,
       generatedAt: now.toISOString(),
-      source: 'Separate All-states refresh: campaign-level Meta spend (all statuses) / Hyros Rule L leads (paused and deleted ad sets included)',
+      source: native?.sets.size ? st.source : 'Separate All-states refresh: campaign-level Meta spend (all statuses) / Hyros Rule L leads (paused and deleted ad sets included)',
       windows: Object.fromEntries(KEYS.map(key => [key, windows[key]])),
       row: Object.fromEntries(KEYS.map(key => [key, st.all[key]])),
       complete: hyros.complete && !totals.unavailable.length,
       hyros,
       unavailableAccounts: totals.unavailable.map(item => item.account),
-      calls: { meta: meta.calls ? meta.calls() : null, hyros: loaded.calls },
+      calls: { meta: meta.calls ? meta.calls() : null, hyros: loaded.calls + (native?.calls || 0) },
       leadsLoaded: leads.length,
     };
     writeJson(files.result, { ...result, lastRun: { at: now.toISOString(), ok: true, error: null } });

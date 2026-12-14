@@ -1,3 +1,4 @@
+import { nativeLeads } from './nativeLeads.js';
 import { health } from './health.js';
 import { research } from './dailyResearch.js';
 import { stateReviews } from './stateReview.js';
@@ -157,16 +158,18 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
     const creatives = matchCreatives(meta.ads.map(ad => ({ ...ad, state: extractState(meta.campaigns.find(c => c.id === ad.campaignId)?.name || '') })), drive.files);
     const accountIds = [...new Set(meta.campaigns.map(row => row.accountId).filter(Boolean))];
     const accountOfCampaign = new Map(meta.campaigns.map(row => [row.id, row.accountId]));
+    let native;
+    const reports = hyrosClient ? null : nativeLeads({ windows, sets: [...totals.adsets, ...meta.adsets], ads: meta.ads });
     let hyrosError = null;
     let hyrosCalls = 0;
 
     let hyrosState = hyrosSummary({}, { ...(hyrosCache.list || {}), complete: false });
     const publish = (leadRows, statuses, list, final = false) => {
       hyrosState = hyrosSummary(statuses, list);
-      const stateTotals = computeStateTotals({ totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
+      const stateTotals = computeStateTotals({ native, totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
       const dashboard = assembleDashboard({
         reviews: stateReviews(stateTotals, hyrosState, config.goals), evidence: study.evidence, campaignTotals: stateTotals.campaigns,
-        config, owners, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, leads: leadRows,
+        native, config, owners, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, leads: leadRows,
         revenueByAd: {}, early: series, earlyHistory: history, budgetHistory: recentBudgets,
         creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
       });
@@ -176,6 +179,11 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
       // Display-only FB custom-conversion leads (TX/FL; CA is website-leads-only and gets a label, no FB numbers). Runs after every call above is made and
       // only adds fbcc fields; nothing that decides Kill/Watch/Scale/Keep reads them.
       attachFbcc(dashboard, { adsets: meta.adsets, totals });
+      dashboard.attribution = {
+        mode: !final ? 'pending' : native?.sets.size ? 'native' : 'reconstructed',
+        sets: meta.adsets.filter(row => native?.sets.has(row.id)).length, totalSets: meta.adsets.length,
+        ads: meta.ads.filter(row => native?.ads.has(row.id)).length, totalAds: meta.ads.length,
+      };
       dashboard.hyros = { byAccount: statuses, ...hyrosState };
       // Leads not tied to an account yet ('*') may belong to any row, so a row is only
       // ready when its account and '*' are both ready.
@@ -184,7 +192,8 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
         const accountId = accountOfCampaign.get(row.campaignId) || '';
         row.accountId = accountId;
         const own = statuses[accountId]?.status || 'pending';
-        row.hyrosStatus = own === 'ready' && !(starReady && hyrosState.listComplete) ? 'partial' : own;
+        const missingNative = native?.sets.size && !native.sets.has(row.id);
+        row.hyrosStatus = own === 'ready' && (missingNative || !starReady || !hyrosState.listComplete) ? 'partial' : own;
       }
       addReviewHistory(dashboard, previousDash);
       dashboard.recoveryStudy = study;
@@ -215,7 +224,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
           console.log('[mva] health ready',JSON.stringify({states:dashboard.health.states.length,replay:Object.keys(report.replay).length,alerts:dashboard.adsets.filter(r=>r.guidance?.urgent).length}));
         } catch (err) {console.error('[mva] health skipped',publicError(err.message));}
       }
-      writeJson(path.join(root, 'dashboard.json'), dashboard);
+      if (final || !reports || !previousDash?.ready) writeJson(path.join(root, 'dashboard.json'), dashboard);
       return dashboard;
     };
 
@@ -247,15 +256,17 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
         refetchDays: hyrosCfg.refetchYoungerThanDays, recheckHours: hyrosCfg.recheckHours,
         onProgress: (next) => {
           writeJson(leadPath, next.cache);
-          dashboard = publish(next.cache.leads.filter(lead => lead.fetchedAt), next.statuses, next.list);
+          if (!reports) dashboard = publish(next.cache.leads.filter(lead => lead.fetchedAt), next.statuses, next.list);
         },
       });
-      hyrosCalls = result.calls;
+      native = await reports;
+      hyrosCalls = result.calls + (native?.calls || 0);
       writeJson(leadPath, result.cache);
       dashboard = publish(result.cache.leads.filter(lead => lead.fetchedAt), result.statuses, result.list, true);
       const summary = [...ordered, UNCLASSIFIED].map(id => `${id}=${result.statuses[id]?.status || 'pending'}:${result.statuses[id]?.calls || 0}/${result.statuses[id]?.pending || 0}`).join(' ');
       console.log(`[mva] hyros calls=${result.calls} list=${result.list.complete ? 'complete' : 'incomplete'}:${result.list.pages}p/${result.list.listed} ${summary}${result.list.error ? ` listError=${result.list.error}` : ''}${result.list.clickError ? ` clickError=${result.list.clickError}` : ''}`);
     } catch (error) {
+      await reports;
       hyrosError = publicError(error.message);
       console.error(`[mva] hyros partial: ${hyrosError}`);
     }
@@ -264,7 +275,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
     const status = {
       ok: true, at: now.toISOString(), calls: { meta: client.calls ? client.calls() : meta.calls, hyros: hyrosCalls },
       adsets: dashboard.adsets.length, unavailable: decision.notes, hyrosError, error: null,
-      hyros: hyrosState,
+      hyros: hyrosState, attribution: dashboard.attribution,
       hypotheses: hypotheses ? { added: hypotheses.added || 0, changes: hypotheses.changes || 0, initialized: Boolean(hypotheses.initialized) } : null,
     };
     writeJson(statusPath, status);

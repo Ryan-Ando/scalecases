@@ -211,7 +211,7 @@ export function AdsetTable({ rows, open, onToggle, hyros = null }) {
                         <Chip action={row.action} provisional={partial} />
                       </div>
                       <div data-testid="row-name" style={{ fontWeight: 600, flex: '1 1 auto', minWidth: 0 }}>
-                        {row.name}
+                        {row.name}{row.leadSource === "reconstructed" && <small> (reconstructed)</small>}
                         {row.alreadyOff ? <span style={{ ...MUTED, fontWeight: 400 }}> · already off</span> : null}
                         {row.leadMismatch ? <span style={{ ...MUTED, fontWeight: 400 }}> · lead mismatch</span> : null}
                         {partial ? <span style={{ color: '#f59e0b', fontWeight: 400 }}> · Hyros partial</span> : null}
@@ -241,7 +241,7 @@ export function AdsetTable({ rows, open, onToggle, hyros = null }) {
                       <div data-testid="row-line-name" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                         <div data-testid="row-action-spacer" aria-hidden="true" style={ACTION_SLOT} />
                         <div data-testid="row-name" style={{ flex: '1 1 auto', minWidth: 0 }}>
-                          {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}
+                          {ad.creative?.url ? <a href={ad.creative.url} target="_blank" rel="noreferrer" style={{ color: '#82d9a2' }}>{ad.name}</a> : ad.name}{ad.leadSource === "reconstructed" && <small> (reconstructed)</small>}
                         </div>
                         <AdFeedbackMenu row={row} ad={ad} />
                         <div style={{ flex: '0 0 auto' }} title="First 12h"><MvaSparkline points={ad.sparkline} /></div>
@@ -575,6 +575,11 @@ export function MvaAdsBotView() {
             {label}{label === 'Changes' && ' (' + adsets.filter(r => changes(r).length).length + ')'}
           </button>)}
       </nav>
+      {doc?.attribution && <div style={{fontSize:12,marginTop:8,color:doc.attribution.mode === 'native' ? 'var(--text-muted)' : '#f59e0b'}}>
+        {doc.attribution.mode === 'native'
+          ? <>Hyros Last Click custom leads on {doc.attribution.sets}/{doc.attribution.totalSets} ad sets and {doc.attribution.ads}/{doc.attribution.totalAds} ads. Meta spend. Unmatched rows use reconstructed leads.</>
+          : doc.attribution.mode === 'pending' ? 'Loading Hyros reports' : 'Native reports unavailable. Showing reconstructed Hyros leads.'}
+      </div>}
       {hyros.partial && <HyrosPartialNote state={hyros} />}
       {(tab === 'Dashboard' || tab === 'Changes') && <ReviewBoard rows={visible} doc={doc} audit={audit} byState={byState}
         hyros={hyros} changing={tab === 'Changes'} DetailRows={AdsetTable}
@@ -585,7 +590,7 @@ export function MvaAdsBotView() {
       <section style={{ marginTop: 16, padding: 12, border: '1px solid var(--border)', borderRadius: 8 }}>
         <h2 style={{ fontSize: 15, marginBottom: 4 }}>Cost per lead by state</h2>
         <p style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>
-          {byState.source === 'all'
+          {doc?.attribution?.mode === 'native' ? 'State CPL uses Meta spend across all statuses and Hyros custom leads on matched ad sets, including paused sets. Hyros leads outside the Meta index are grouped by campaign state and shown as unattr. All states refreshes separately.' : byState.source === 'all'
             ? 'Whole-account totals: campaign-level spend for every campaign and ad set, paused ones included, divided by all Hyros leads in the window. Leads that cannot be tied to a campaign count in their Hyros state and are shown as unattr. The All-states row at the bottom has its own Refresh totals button and is not summed from these rows.'
             : 'Live ad sets only: this snapshot has no campaign-level totals yet, so paused ad sets are missing from these sums.'}
         </p>

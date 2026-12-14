@@ -176,7 +176,7 @@ export default function ReviewBoard({ rows, doc, audit, byState, hyros, changing
     const warning = !partial && threeDayWatch(row);
     return <tr key={row.id} className="mv-line" onClick={() => select(row.id)}>
       <td>{changing && <small>{row.previousAction} → </small>}<strong style={{color:actionColor(row.action)}}>{row.action}</strong>{partial && <small> · provisional</small>}</td>
-      <td><WithFeedbackMenu row={row}><button onClick={() => select(row.id)}>{row.name}</button></WithFeedbackMenu>
+      <td><WithFeedbackMenu row={row}><button onClick={() => select(row.id)}>{row.name}</button></WithFeedbackMenu>{row.leadSource === "reconstructed" && <small>Reconstructed leads</small>}
         {!prefs.grouped && <small>{row.campaignName}</small>}
         {row.leadMismatch && <small>Lead mismatch</small>}
         {row.stateAdjusted && <small>State CPL changed {row.baseAction} to {row.action}</small>}

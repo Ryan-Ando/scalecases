@@ -1,8 +1,7 @@
 // State totals from all-status campaign spend and every Hyros lead.
 // Spend: campaign-level insights with no status filter (pullTotals).
-// Leads: Rule L credits (leads.js, unchanged). A credit counts for the campaign
-// its ad set (or ad) belongs to, paused or not. A credit that cannot be tied to a
-// campaign is "unattributed" and counts in the lead's Hyros state instead.
+// Native SOURCE totals use Meta set ownership. Rule L remains a full-report
+// fallback when native results are unavailable.
 import { extractState } from './creatives.js';
 import { attributionIndex, creditsForWindow } from './leads.js';
 
@@ -54,7 +53,7 @@ function campaignFor(credit, index) {
 
 // totals: { campaigns: [{ id, name, accountId, spend: { d3, d5, d30 } }], adsets: [{ id, campaignId }], unavailable }
 // active: { campaigns, adsets, ads } from the active pull, used only to widen the index.
-export function computeStateTotals({ totals, active = {}, leads = [], windows, now = new Date(), hyros }) {
+export function computeStateTotals({ native, totals, active = {}, leads = [], windows, now = new Date(), hyros }) {
   const progress = hyrosProgress(hyros);
   const index = buildCampaignIndex({
     campaigns: [...(active.campaigns || []), ...(totals?.campaigns || [])],
@@ -86,6 +85,23 @@ export function computeStateTotals({ totals, active = {}, leads = [], windows, n
   for (const key of TOTAL_KEYS) {
     unattributed[key] = { total: 0, noFacebookClick: 0, unmapped: 0, byState: {} };
     if (!windows?.[key]) continue;
+    if (native?.sets.size) {
+      // SOURCE already attributes each conversion. Never append personal click
+      // credits or unmapped state estimates to the native report.
+      for (const [setId, counts] of native.sets) {
+        const campaignId = index.adsetToCampaign.get(setId);
+        if (campaignId) ensureCampaign(campaignId)[key].hyrosLeads += counts[key];
+      }
+      for (const extra of native.extra || []) {
+        if (extra.key !== key) continue;
+        const bucket = unattributed[key];
+        const state = extractState(extra.campaign || '') || NO_STATE;
+        bucket.total += extra.count;
+        bucket.unmapped += extra.count;
+        bucket.byState[state] = (bucket.byState[state] || 0) + extra.count;
+      }
+      continue;
+    }
     for (const credit of creditsForWindow(leads, windows[key], owners)) {
       const campaignId = campaignFor(credit, index);
       if (campaignId) {
@@ -136,7 +152,7 @@ export function computeStateTotals({ totals, active = {}, leads = [], windows, n
 
   return {
     generatedAt: now.toISOString(),
-    source: 'Campaign-level Meta spend, all statuses; Hyros Rule L leads, paused and deleted ad sets included',
+    source: native?.sets.size ? 'Meta all-status spend / Hyros custom Last Click by matched ad set ID' : 'Campaign-level Meta spend, all statuses; Hyros Rule L leads, paused and deleted ad sets included',
     windows: Object.fromEntries(TOTAL_KEYS.filter(key => windows?.[key]).map(key => [key, windows[key]])),
     complete: !(totals?.unavailable || []).length && !progress.partial,
     hyrosPartial: progress.partial,

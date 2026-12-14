@@ -95,7 +95,7 @@ export function overallCpl(adsets) {
   return out;
 }
 
-export function assembleDashboard({ config, reviews = {}, evidence = {}, campaignTotals = {}, owners, campaigns = [], adsets = [], ads = [], leads = [], revenueByAd = {}, early = {}, earlyHistory = [], budgetHistory = [], creatives = {}, folderUrl = null, now = new Date(), windows }) {
+export function assembleDashboard({ native, config, reviews = {}, evidence = {}, campaignTotals = {}, owners, campaigns = [], adsets = [], ads = [], leads = [], revenueByAd = {}, early = {}, earlyHistory = [], budgetHistory = [], creatives = {}, folderUrl = null, now = new Date(), windows }) {
   const campaignById = new Map(campaigns.map(campaign => [campaign.id, campaign]));
   const adsBySet = new Map();
   const index = owners || attributionIndex(ads, adsets);
@@ -112,7 +112,7 @@ export function assembleDashboard({ config, reviews = {}, evidence = {}, campaig
     const metrics = {};
     for (const key of WINDOWS) {
       const raw = { ...(ad.metrics?.[key] || blank()) };
-      raw.hyrosLeads = countCredits(credits[key], { adId: ad.id });
+      raw.hyrosLeads = native?.ads.get(ad.id)?.[key] ?? countCredits(credits[key], { adId: ad.id });
       metrics[key] = derive(raw);
     }
     const summary = summarizeSeries(early[ad.id]);
@@ -161,12 +161,12 @@ export function assembleDashboard({ config, reviews = {}, evidence = {}, campaig
     const metrics = {};
     for (const key of WINDOWS) {
       const raw = { ...(adset.metrics?.[key] || blank()) };
-      raw.hyrosLeads = adsetCredits(credits[key], adset.id, childIds);
+      raw.hyrosLeads = native?.sets.get(adset.id)?.[key] ?? adsetCredits(credits[key], adset.id, childIds);
       metrics[key] = derive(raw);
     }
     const complete = prior && adset.metrics?.complete ? {
       spend: adset.metrics.complete.spend,
-      hyrosLeads: adsetCredits(prior, adset.id, childIds),
+      hyrosLeads: native?.sets.get(adset.id)?.complete ?? adsetCredits(prior, adset.id, childIds),
     } : null;
     const inputs = {
       d3: adset.metrics?.d3?.spend != null ? metrics.d3 : null,
@@ -241,6 +241,7 @@ export function assembleDashboard({ config, reviews = {}, evidence = {}, campaig
     }, config);
     return {
       id: row.adset.id,
+      leadSource: native?.sets.has(row.adset.id) ? "native" : "reconstructed",
       name: row.adset.name,
       campaignId: row.adset.campaignId,
       campaignName: row.name,
@@ -283,7 +284,7 @@ export function assembleDashboard({ config, reviews = {}, evidence = {}, campaig
         ? moneyCtx.budget * (1 + config.rules.cbo.maxBudgetChange) : null,
       findings,
       ads: childAds.map(ad => ({
-        id: ad.id, name: ad.name, status: ad.status, createdTime: ad.createdTime,
+        id: ad.id, leadSource: native?.ads.has(ad.id) ? "native" : "reconstructed", name: ad.name, status: ad.status, createdTime: ad.createdTime,
         windows: ad.windows, hookRate: ad.hookRate, ctrDecay: ad.ctrDecay, sparkline: ad.sparkline,
         hyrosRevenue: ad.hyrosRevenue, leadMismatch: ad.leadMismatch, baselineFlags: ad.baselineFlags,
         early: ad.early, creative: ad.creative, thumbnailUrl: ad.thumbnailUrl, state: ad.state,
