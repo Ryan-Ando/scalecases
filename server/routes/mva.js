@@ -24,7 +24,7 @@ export function createMvaRouter({
   let lastManual = 0;
 
   router.get('/tracking-leads', async (req,res) => {
-    const {start,end,mode='touches'} = req.query;
+    const {start,end,mode='submission'} = req.query;
     const valid = v => typeof v === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v)
       && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
     if (!['touches','submission'].includes(mode) || !valid(start) || !valid(end) || start>end || end>new Date().toISOString().slice(0,10)) {

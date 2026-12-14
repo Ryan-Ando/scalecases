@@ -1059,7 +1059,7 @@ export default function AdsTracking() {
 
   // Grid source priority: manual range > lead cutoff window > lifetime
   // adNames (row visibility) is still derived from allAds + ad-creation cutoff elsewhere.
-  const [mode,setMode] = useState(()=>localStorage.getItem('trackingMode') || 'touches');
+  const [mode,setMode] = useState(()=>localStorage.getItem('trackingMode') === 'meta' ? 'meta' : 'submission');
   const native=mode!=='meta';
   const todayPT=pacificDay();
   const history=useMemo(()=>historyStart(allAds,todayPT),[allAds,todayPT]);
@@ -1075,14 +1075,14 @@ export default function AdsTracking() {
   const activeAds=nativeReady ? joined.matched : sourceAds || allAds;
   const sourceControl=<div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',fontSize:12,margin:'8px 0'}}>
     <label>Lead source <select disabled={cplLoading} value={mode} onChange={e=>{setMode(e.target.value);localStorage.setItem('trackingMode',e.target.value);setCplRows([]);}}>
-      <option value="touches">Hyros - All touches</option><option value="submission">Hyros - Per submission</option><option value="meta">Meta results</option>
+      <option value="submission">Hyros - Last click per submission</option><option value="meta">Meta results</option>
     </select></label>
     <span role="status" style={{color:native&&!nativeReady?'#d97706':'var(--text-muted)'}}>
       {nativeReady ? (report.stale?'Last good data. ':report.loading?'Refreshing. ':'')+report.stages+' state stages / '+report.credits+' credits / '+report.unmatched+' stages without ad IDs. Meta spend. Updated '+new Date(report.at).toLocaleTimeString()
        : !native ? 'Showing Meta results and spend.' : (report?.error || (report?.counts && sourceAds ? 'No matching Hyros IDs.' : report?.progress ? 'Loading journeys '+report.progress.done+' / '+report.progress.total+'.' : 'Loading Hyros and Meta reports.'))+' Showing Meta results until matched.'}
     </span>
     {native && report?.error && <button className="btn btn--sm" onClick={()=>setGridRefresh(v=>v+1)}>Retry</button>}
-    {native && <small>{mode==='touches' ? 'Each tracked ad touch before a qualifying state stage gets credit, including repeats. Totals can exceed submissions.' : 'One credit per state stage for the ad at conversion, including repeat stages. Later clicks do not move credit.'}</small>}
+    {native && <small>Each qualifying state stage counts once for the last ad clicked before it. Repeat submissions count when Hyros records separate stages. Later clicks keep earlier credits intact.</small>}
   </div>;
 
   // ── Load from IndexedDB ─────────────────────────────────────────────────────
