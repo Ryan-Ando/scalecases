@@ -28,6 +28,9 @@ test('widget route refuses a bad key and serves JSON and text with the right key
     const text = await (await fetch(`${base}/api/widget/hyros-state-cpl?key=k1&format=text`)).text();
     assert.ok(text.includes('CA (goal $300): today CPL $100 (1 leads, $100 spend); last 5 days CPL $300'));
     assert.ok(text.includes('All states: today CPL $100'));
+    assert.equal((await fetch(`${base}/api/widget/u/wrong/hyros-state-cpl.json`)).status, 404);
+    assert.equal((await (await fetch(`${base}/api/widget/u/k1/hyros-state-cpl.json`)).json()).all.d5.leads, 3);
+    assert.ok((await (await fetch(`${base}/api/widget/u/k1/hyros-state-cpl.txt`)).text()).startsWith('Hyros CPL by state'));
   });
 });
 

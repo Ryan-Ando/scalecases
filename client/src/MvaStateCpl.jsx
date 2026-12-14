@@ -56,8 +56,8 @@ export default function MvaStateCpl() {
   async function copyLink() {
     try {
       const response = await fetch(`${BASE}/api/mva/widget-link`);
-      const { text } = await response.json();
-      await navigator.clipboard.writeText(text);
+      const { json } = await response.json();
+      await navigator.clipboard.writeText(json);
       setCopied('Widget link copied. Paste it into the Claude app when it asks where to get the data.');
     } catch (error) {
       setCopied('Could not copy the link: ' + error.message);

@@ -43,9 +43,10 @@ export function createMvaRouter({
     const { widgetKey } = await import('./auth.js');
     const proto = req.get('x-forwarded-proto') || req.protocol;
     const base = process.env.PUBLIC_SERVER_URL || `${proto}://${req.get('host')}`;
-    const url = `${base}/api/widget/hyros-state-cpl?key=${widgetKey()}`;
+    const unlisted = `${base}/api/widget/u/${widgetKey()}/hyros-state-cpl`;
     res.set('Cache-Control', 'no-store');
-    res.json({ url, text: url + '&format=text' });
+    // json/text: unlisted paths with no key parameter (the Claude app refuses key= URLs).
+    res.json({ url: `${unlisted}.json`, json: `${unlisted}.json`, text: `${unlisted}.txt`, keyed: `${base}/api/widget/hyros-state-cpl?key=${widgetKey()}` });
   });
 
   router.get('/dashboard', (_req, res) => {
