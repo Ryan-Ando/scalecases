@@ -1,4 +1,4 @@
-import { nativeLeads } from './nativeLeads.js';
+import { nativeLeads, reportStatus } from './nativeLeads.js';
 // The bottom "All states" row of the Mva Ads Bot tab (spend, Hyros leads and CPL for 5D, 3D
 // and 30D), refreshed on its own by Levi's "Refresh totals" button.
 //
@@ -82,7 +82,7 @@ export async function runAllStatesRefresh({ now = new Date(), dir, metaClient, h
     const leads = loaded.cache.leads.filter(lead => lead.fetchedAt);
     const native = hyrosClient ? null : await nativeLeads({ windows, sets: totals.adsets, summaryOnly: true });
     const st = computeStateTotals({ native, totals, active: {}, leads, windows, now, hyros: loaded.statuses });
-    const hyros = hyrosSummary(loaded.statuses, loaded.list);
+    const hyros = reportStatus(native, hyrosSummary(loaded.statuses, loaded.list), now.toISOString());
     const result = {
       ok: true,
       generatedAt: now.toISOString(),

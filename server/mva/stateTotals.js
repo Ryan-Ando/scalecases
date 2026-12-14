@@ -54,7 +54,7 @@ function campaignFor(credit, index) {
 // totals: { campaigns: [{ id, name, accountId, spend: { d3, d5, d30 } }], adsets: [{ id, campaignId }], unavailable }
 // active: { campaigns, adsets, ads } from the active pull, used only to widen the index.
 export function computeStateTotals({ native, totals, active = {}, leads = [], windows, now = new Date(), hyros }) {
-  const progress = hyrosProgress(hyros);
+  const progress = hyrosProgress(native?.sets.size ? {} : hyros);
   const index = buildCampaignIndex({
     campaigns: [...(active.campaigns || []), ...(totals?.campaigns || [])],
     adsets: [...(active.adsets || []), ...(totals?.adsets || [])],

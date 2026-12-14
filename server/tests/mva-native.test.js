@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { reportRows, matchReports, outsideIndex } from '../mva/nativeLeads.js';
+import { reportStatus, reportRows, matchReports, outsideIndex } from '../mva/nativeLeads.js';
 import { assembleDashboard } from '../mva/metrics.js';
 import { computeStateTotals } from '../mva/stateTotals.js';
 import { allWindows } from '../mva/time.js';
@@ -47,7 +47,12 @@ test('native reports drive CPL and action; unindexed conversions count once in s
   assert.equal(result.leadSource,'native');
   const raw={account:'accident connect',campaign:'LSS CA','Leads Acc Con':1};
   native.extra=outsideIndex({d5:new Map([[set.id,raw],['paused',raw]])},adsets);
-  const totals=computeStateTotals({native,windows,totals:{campaigns,adsets},leads:[{id:'p',clicks:[{trackedUrl:'/next-steps',date:'2026-12-13',adsetId:set.id}]}]});
+  const totals=computeStateTotals({native,windows,hyros:{a:{status:"pending",pending:16}},totals:{campaigns,adsets},leads:[{id:'p',clicks:[{trackedUrl:'/next-steps',date:'2026-12-13',adsetId:set.id}]}]});
   assert.equal(totals.all.d5.hyrosLeads,3);
   assert.equal(totals.all.d5.cpl,200);
+  assert.equal(totals.complete,true);
+  const backup={complete:false,pending:16};
+  assert.equal(reportStatus(native,backup,now).complete,true);
+  assert.equal(reportStatus(native,backup,now).backup.pending,16);
+  assert.equal(reportStatus(null,backup,now).complete,false);
 });

@@ -134,3 +134,11 @@ export async function nativeLeads({ windows, sets, ads = [], summaryOnly = false
   console.log('[mva] native reports', output.sets.size, 'sets', output.ads.size, 'ads', calls, 'calls');
   return output;
 }
+
+export function reportStatus(native, backup, at) {
+  if (!native?.sets.size) return backup;
+  return {
+    complete: true, pending: 0, listComplete: true, leadsThrough: at,
+    source: 'native', backup,
+  };
+}

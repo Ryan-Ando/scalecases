@@ -1,4 +1,4 @@
-import { nativeLeads } from './nativeLeads.js';
+import { nativeLeads, reportStatus } from './nativeLeads.js';
 import { health } from './health.js';
 import { research } from './dailyResearch.js';
 import { stateReviews } from './stateReview.js';
@@ -165,7 +165,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
 
     let hyrosState = hyrosSummary({}, { ...(hyrosCache.list || {}), complete: false });
     const publish = (leadRows, statuses, list, final = false) => {
-      hyrosState = hyrosSummary(statuses, list);
+      hyrosState = reportStatus(native, hyrosSummary(statuses, list), now.toISOString());
       const stateTotals = computeStateTotals({ native, totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
       const dashboard = assembleDashboard({
         reviews: stateReviews(stateTotals, hyrosState, config.goals), evidence: study.evidence, campaignTotals: stateTotals.campaigns,
@@ -184,7 +184,9 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
         sets: meta.adsets.filter(row => native?.sets.has(row.id)).length, totalSets: meta.adsets.length,
         ads: meta.ads.filter(row => native?.ads.has(row.id)).length, totalAds: meta.ads.length,
       };
-      dashboard.hyros = { byAccount: statuses, ...hyrosState };
+      dashboard.hyros = native?.sets.size
+        ? { ...hyrosState, backup: { ...hyrosState.backup, byAccount: statuses } }
+        : { byAccount: statuses, ...hyrosState };
       // Leads not tied to an account yet ('*') may belong to any row, so a row is only
       // ready when its account and '*' are both ready.
       const starReady = !statuses[UNCLASSIFIED] || statuses[UNCLASSIFIED].status === 'ready';
@@ -192,8 +194,8 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
         const accountId = accountOfCampaign.get(row.campaignId) || '';
         row.accountId = accountId;
         const own = statuses[accountId]?.status || 'pending';
-        const missingNative = native?.sets.size && !native.sets.has(row.id);
-        row.hyrosStatus = own === 'ready' && (missingNative || !starReady || !hyrosState.listComplete) ? 'partial' : own;
+        if (native?.sets.size) row.hyrosStatus = native.sets.has(row.id) ? 'ready' : 'partial';
+        else row.hyrosStatus = own === 'ready' && (!starReady || !hyrosState.listComplete) ? 'partial' : own;
       }
       addReviewHistory(dashboard, previousDash);
       dashboard.recoveryStudy = study;
