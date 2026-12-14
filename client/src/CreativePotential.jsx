@@ -17,7 +17,7 @@ export function PotentialTools({states,target,mode,change,explain,reset}) {
     </select></label>
     <button type="button" onClick={explain}>How scores work</button>
     {(target||mode) && <button type="button" onClick={reset}>Clear opportunity</button>}
-    <small>{target?'Excludes '+target+' placements, including copies. ':''}Scores use synced Meta history across dates.</small>
+    <small>{target?'Excludes '+target+' placements, including copies. ':''}Scores use historical performance across dates.</small>
   </div>;
 }
 export function Score({item,open}) {
@@ -60,7 +60,7 @@ export function PotentialDialog({item,close,replay}) {
       </>}
       <details open={!item}><summary>Scoring and opportunity filters</summary>
         <p>Potential ranks testing opportunities. A score of 80 does not mean an 80% success rate. Confidence measures the amount of evidence. Click the Potential heading to sort.</p>
-        <p>Uses all synced Ads Tracking Meta results, including hidden history, independent of the displayed date range. Goals per lead are CA $300, FL $150, TX $400, WA $350 and $300 elsewhere. Spend divided by goal gives expected leads. We compare these with observed leads and reduce the influence of small samples.</p>
+        <p>Uses the displayed scoring source and synced Meta spend, including hidden history, independent of the displayed date range. Goals per lead are CA $300, FL $150, TX $400, WA $350 and $300 elsewhere. Spend divided by goal gives expected leads. We compare these with observed leads and reduce the influence of small samples.</p>
         <p>Cousins can add or subtract 35 points, individual and copy performance 25, test history 20, relative click rate and cost 10, and recent family results 10. A weak state test spent at least one goal and delivered under 75% of expected leads. The same concept in another format receives less weight.</p>
         <p><b>Hidden gems</b> · One or two states, a winning cousin, no weak tests and a score of at least 65.</p>
         <p><b>Proven elsewhere</b> · Two or more leads at goal in a state, on goal overall and at least one unused state.</p>

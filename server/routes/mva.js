@@ -1,3 +1,4 @@
+import { trackingReport } from '../mva/trackingEvents.js';
 import { Router } from 'express';
 import path from 'path';
 import { refreshProgress, refreshRunning, runRefresh } from '../mva/refresh.js';
@@ -21,6 +22,21 @@ export function createMvaRouter({
 } = {}) {
   const router = Router();
   let lastManual = 0;
+
+  router.get('/tracking-leads', async (req,res) => {
+    const {start,end,mode='touches'} = req.query;
+    const valid = v => typeof v === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(v)
+      && Number.isFinite(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
+    if (!['touches','submission'].includes(mode) || !valid(start) || !valid(end) || start>end || end>new Date().toISOString().slice(0,10)) {
+      return res.status(400).json({error:'Choose a valid reporting period ending today or earlier.'});
+    }
+    res.set('Cache-Control','no-store');
+    try { res.json(trackingReport(root(),start,end,mode)); }
+    catch (err) {
+      console.warn('[tracking] Hyros report unavailable',err.name);
+      res.status(503).json({error:'Hyros report unavailable. Retry in a minute.'});
+    }
+  });
 
   router.get('/dashboard', (_req, res) => {
     const doc = readJson(path.join(root(), 'dashboard.json'), null);

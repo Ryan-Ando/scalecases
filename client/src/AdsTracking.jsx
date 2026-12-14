@@ -1,3 +1,4 @@
+import {pacificDay,historyStart,joinTracking} from './trackingLeads.js';
 import {rankCreatives,replayPotential,mergeAdStructure,hasRankingData} from './creativePotential.js';
 import {PotentialTools,PotentialDialog,Score} from './CreativePotential.jsx';
 import CreativeLibrary from './CreativeLibrary.jsx';
@@ -26,6 +27,27 @@ async function apiFetch(path) {
     data.incomplete = !!res.headers.get('X-FB-Failed-Accounts') || res.headers.has('X-Stale-Minutes');
   }
   return data;
+}
+
+function useTrackingReport(start,end,version,mode) {
+  const [report,setReport] = useState(null);
+  useEffect(()=>{
+    if (!start || !end || start>end) return;
+    let stopped=false;
+    let timer;
+    async function poll(){
+      try {
+        const data=await apiFetch('/api/mva/tracking-leads?start='+start+'&end='+end+'&mode='+mode);
+        if (data.mode!==mode || data.start!==start || data.end!==end) throw Error('Hyros date mismatch');
+        if (!stopped) {setReport({...data,version}); if(data.loading) timer=setTimeout(poll,6000);}
+      } catch(error) {
+        if (!stopped) setReport({start,end,version,mode,error:error.message});
+      }
+    }
+    timer=setTimeout(poll,300);
+    return ()=>{stopped=true;clearTimeout(timer);};
+  },[start,end,version,mode]);
+  return report?.start===start && report?.end===end && report?.version===version && report?.mode===mode ? report : null;
 }
 
 const US_STATES = new Set([
@@ -323,17 +345,16 @@ function fmtPhone(p) {
   return p;
 }
 
-function AdDetailModal({ adName, state, allAds, sheetByName, accountLabel, mergeGroups, allAdDailyInsights, onSyncMax, onUnmerge, onClose }) {
+function AdDetailModal({ mode, native, initialStart, initialEnd, version, adName, state, allAds, sheetByName, accountLabel, mergeGroups, allAdDailyInsights, onSyncMax, onUnmerge, onClose }) {
   const [period, setPeriod]           = useState('90');
   const [sortKey, setSortKey]         = useState('spend');
   const [sortDir, setSortDir]         = useState('desc');
   const [modalMetric, setModalMetric] = useState('leads');
   const [caseSortKey, setCaseSortKey] = useState('date');
   const [caseSortDir, setCaseSortDir] = useState('desc');
-  const [tableStart, setTableStart]   = useState('');
-  const [tableEnd, setTableEnd]       = useState('');
+  const [tableStart, setTableStart]   = useState(initialStart);
+  const [tableEnd, setTableEnd]       = useState(initialEnd);
 
-  // GHL lead counts removed — modal uses FB result data (a.results) for lead counts.
   // GHL contacts + sheet cases still fetched on-demand for case attribution.
   const [ghlContacts, setGhlContacts] = useState([]);
   const [sheetCases, setSheetCases]   = useState([]);
@@ -472,17 +493,20 @@ function AdDetailModal({ adName, state, allAds, sheetByName, accountLabel, merge
 
   // Manual lead corrections for this ad+state
   const cutoff = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = pacificDay();
     if (period === 'all')   return null;
     if (period === 'today') return today;
     return new Date(Date.now() - parseInt(period) * 864e5).toISOString().slice(0, 10);
   }, [period]);
 
-  // Chart: GHL leads/day + FB ad-level spend/day
+  const chartReport=useTrackingReport(native ? cutoff || historyStart(allAds,pacificDay()) : '',pacificDay(),version,mode);
   const chartData = useMemo(() => {
     const ceiling = period === 'today' ? new Date().toISOString().slice(0, 10) : null;
     const leadsMap = {};
-    for (const c of loadingGhl ? [] : cases) {
+    if(native) {
+      for(const id of fbAdIds) for(const [day,count] of Object.entries(chartReport?.byAd?.[id]||{}))
+        leadsMap[day]=(leadsMap[day]||0)+count;
+    } else for (const c of loadingGhl ? [] : cases) {
       if (!c.date) continue;
       const day = c.date.slice(0, 10);
       if (cutoff   && day < cutoff)   continue;
@@ -502,13 +526,15 @@ function AdDetailModal({ adName, state, allAds, sheetByName, accountLabel, merge
       leads: leadsMap[date] || 0,
       spend: +(spendMap[date] || 0).toFixed(2),
     }));
-  }, [cases, adDailyInsights, cutoff]);
+  }, [cases, loadingGhl, adDailyInsights, cutoff, native, fbAdIds, chartReport]);
 
+  const modalReport=useTrackingReport(native ? tableStart && tableEnd ? tableStart : historyStart(allAds,pacificDay()) : '', tableStart && tableEnd ? tableEnd : pacificDay(),version,mode);
   // Table rows: one per FB ad instance
 
   const tableRows = useMemo(() =>
     fbInstances.map(a => {
       const rows    = modalDailyInsights.filter(r => r.ad_id === a.id);
+      const leads = native ? modalReport?.counts ? modalReport.counts[a.id] ?? 0 : null : a.results || 0;
       const spend   = rows.reduce((s, r) => s + (parseFloat(r.spend)         || 0), 0);
       const impr    = rows.reduce((s, r) => s + (parseFloat(r.impressions)   || 0), 0);
       const uclicks = rows.reduce((s, r) => s + (parseFloat(r.unique_inline_link_clicks ?? r.unique_clicks) || 0), 0);
@@ -520,8 +546,8 @@ function AdDetailModal({ adName, state, allAds, sheetByName, accountLabel, merge
                     : a.lifetime_budget ? `$${(a.lifetime_budget/100).toFixed(0)} lifetime` : '—',
         adset:        a.adsetName    || '—',
         spend,
-        fbLeads:      a.results || 0,
-        cpl:          (a.results || 0) > 0 && spend > 0 ? spend / a.results : null,
+        fbLeads:      leads,
+        cpl:          leads > 0 && spend > 0 ? spend / leads : null,
         uniqueClicks: uclicks,
         costPerClick: uclicks > 0 && spend > 0 ? spend / uclicks : null,
         cpm:          impr > 0 ? spend / impr * 1000 : null,
@@ -531,7 +557,7 @@ function AdDetailModal({ adName, state, allAds, sheetByName, accountLabel, merge
         created:      a.createdTime || '',
       };
     }),
-    [fbInstances, modalDailyInsights]
+    [fbInstances, modalDailyInsights, modalReport, native]
   );
 
   const sortedRows = useMemo(() => {
@@ -551,9 +577,9 @@ function AdDetailModal({ adName, state, allAds, sheetByName, accountLabel, merge
 
   const totals = useMemo(() => ({
     spend:        tableRows.reduce((s, r) => s + r.spend,        0),
-    fbLeads:      tableRows.reduce((s, r) => s + r.fbLeads,      0),
+    fbLeads:      tableRows.some(r=>r.fbLeads==null && r.spend>0) || (native && !modalReport?.counts) ? null : tableRows.reduce((s, r) => s + r.fbLeads,      0),
     uniqueClicks: tableRows.reduce((s, r) => s + r.uniqueClicks, 0),
-  }), [tableRows]);
+  }), [tableRows,native,modalReport]);
 
   function handleSort(key) {
     if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
@@ -716,7 +742,7 @@ function AdDetailModal({ adName, state, allAds, sheetByName, accountLabel, merge
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
                 <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)' }}>
-                  Ads ({fbInstances.length}){tableStart && tableEnd ? ` · ${tableStart} – ${tableEnd}` : ' · all time'}
+                  {native ? modalReport?.error || (modalReport?.counts ? 'Hyros leads / Meta daily spend' : 'Loading Hyros...') : 'Meta'} - Ads ({fbInstances.length}){tableStart && tableEnd ? ` · ${tableStart} – ${tableEnd}` : ' · all time'}
                 </div>
                 <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6 }}>
                   <DateRangePicker
@@ -761,7 +787,7 @@ function AdDetailModal({ adName, state, allAds, sheetByName, accountLabel, merge
                     <tr>
                       <td className="tracking-tfoot-label" colSpan={5}>Total</td>
                       <td className="tracking-td-total tracking-tfoot-label">${totals.spend.toLocaleString('en-US', { maximumFractionDigits: 0 })}</td>
-                      <td className="tracking-td-total tracking-tfoot-label">{totals.fbLeads}</td>
+                      <td className="tracking-td-total tracking-tfoot-label">{totals.fbLeads ?? "-"}</td>
                       <td className="tracking-td-total tracking-tfoot-label">
                         {totals.fbLeads > 0 && totals.spend > 0 ? `$${(totals.spend / totals.fbLeads).toFixed(0)}` : '—'}
                       </td>
@@ -945,7 +971,6 @@ export default function AdsTracking() {
   const [cplLoading, setCplLoading] = useState(false);
   const [cplError, setCplError]   = useState('');
 
-  // GHL lead counts removed — Ads Tracking now sources all lead counts from FB result data (a.results).
   // GHL is still used for Cases (ghlContacts below).
 
   // Hyros CSV reports — thank you page UTM data (PST dates)
@@ -1009,7 +1034,7 @@ export default function AdsTracking() {
       setRangeAds(null); setRangeError(''); setLoadingRange(false); return;
     }
     let cancelled = false;
-    setLoadingRange(true); setRangeError('');
+    setRangeAds(null); setLoadingRange(true); setRangeError('');
     apiFetch(`/api/facebook/ads?start=${rangeStart}&end=${rangeEnd}`)
       .then(data => { if (!cancelled) { setRangeAds(data); setRangeError(data.incomplete ? 'Selected date range is incomplete or cached because some Facebook accounts could not refresh. Try Sync Now after the cooldown.' : ''); setLoadingRange(false); } })
       .catch(err  => { if (!cancelled) { setRangeError(err.message); setLoadingRange(false); } });
@@ -1024,8 +1049,8 @@ export default function AdsTracking() {
       setLeadCutoffAds(null); setLeadCutoffError(''); setLeadCutoffLoading(false); return;
     }
     let cancelled = false;
-    setLeadCutoffLoading(true); setLeadCutoffError('');
-    const today = new Date().toISOString().slice(0, 10);
+    setLeadCutoffAds(null); setLeadCutoffLoading(true); setLeadCutoffError('');
+    const today = pacificDay();
     apiFetch(`/api/facebook/ads?start=${leadCutoffDate}&end=${today}`)
       .then(data => { if (!cancelled) { setLeadCutoffAds(data); setLeadCutoffError(data.incomplete ? 'Lead-date results are incomplete or cached because some Facebook accounts could not refresh. Try Sync Now after the cooldown.' : ''); setLeadCutoffLoading(false); } })
       .catch(err  => { if (!cancelled) { setLeadCutoffError(err.message); setLeadCutoffLoading(false); } });
@@ -1034,7 +1059,31 @@ export default function AdsTracking() {
 
   // Grid source priority: manual range > lead cutoff window > lifetime
   // adNames (row visibility) is still derived from allAds + ad-creation cutoff elsewhere.
-  const activeAds = rangeAds ?? (leadCutoffEnabled && leadCutoffAds ? leadCutoffAds : allAds);
+  const [mode,setMode] = useState(()=>localStorage.getItem('trackingMode') || 'touches');
+  const native=mode!=='meta';
+  const todayPT=pacificDay();
+  const history=useMemo(()=>historyStart(allAds,todayPT),[allAds,todayPT]);
+  const custom=!!(rangeStart && rangeEnd && rangeStart<=rangeEnd);
+  const since=custom ? rangeStart : leadCutoffEnabled && leadCutoffDate ? leadCutoffDate : history;
+  const until=custom ? rangeEnd : todayPT;
+  const sourceAds=custom ? rangeAds : leadCutoffEnabled && leadCutoffDate ? leadCutoffAds : allAds;
+  const report=useTrackingReport(native && allAds.length ? since : '',until,gridRefresh,mode);
+  const historyReport=useTrackingReport(native && allAds.length && (history!==since || until!==todayPT) ? history : '',todayPT,gridRefresh,mode);
+  const lifetime=history===since && until===todayPT ? report : historyReport;
+  const joined=useMemo(()=>joinTracking(sourceAds||[],report?.counts),[sourceAds,report]);
+  const nativeReady=!!(native && report?.counts && sourceAds && joined.matched.length);
+  const activeAds=nativeReady ? joined.matched : sourceAds || allAds;
+  const sourceControl=<div style={{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap',fontSize:12,margin:'8px 0'}}>
+    <label>Lead source <select disabled={cplLoading} value={mode} onChange={e=>{setMode(e.target.value);localStorage.setItem('trackingMode',e.target.value);setCplRows([]);}}>
+      <option value="touches">Hyros - All touches</option><option value="submission">Hyros - Per submission</option><option value="meta">Meta results</option>
+    </select></label>
+    <span role="status" style={{color:native&&!nativeReady?'#d97706':'var(--text-muted)'}}>
+      {nativeReady ? (report.stale?'Last good data. ':report.loading?'Refreshing. ':'')+report.stages+' state stages / '+report.credits+' credits / '+report.unmatched+' stages without ad IDs. Meta spend. Updated '+new Date(report.at).toLocaleTimeString()
+       : !native ? 'Showing Meta results and spend.' : (report?.error || (report?.counts && sourceAds ? 'No matching Hyros IDs.' : report?.progress ? 'Loading journeys '+report.progress.done+' / '+report.progress.total+'.' : 'Loading Hyros and Meta reports.'))+' Showing Meta results until matched.'}
+    </span>
+    {native && report?.error && <button className="btn btn--sm" onClick={()=>setGridRefresh(v=>v+1)}>Retry</button>}
+    {native && <small>{mode==='touches' ? 'Each tracked ad touch before a qualifying state stage gets credit, including repeats. Totals can exceed submissions.' : 'One credit per state stage for the ad at conversion, including repeat stages. Later clicks do not move credit.'}</small>}
+  </div>;
 
   // ── Load from IndexedDB ─────────────────────────────────────────────────────
   async function loadFromDB() {
@@ -1350,14 +1399,23 @@ export default function AdsTracking() {
 
       const [prevFbRes, last7FbRes] = await Promise.all([
         fetch(`${BASE}/api/facebook/campaigns?start=${fmtDate(prevStart)}&end=${fmtDate(prevEnd)}`),
-        fetch(`${BASE}/api/facebook/campaigns?date_preset=last_7d`),
+        fetch(`${BASE}/api/facebook/campaigns?start=${pacificDay(last7Start)}&end=${pacificDay(last7End)}`),
       ]);
       if (!prevFbRes.ok || !last7FbRes.ok) throw new Error('Failed to fetch campaign data');
-      const [prevCampaigns, last7Campaigns] = await Promise.all([
+      let [prevCampaigns, last7Campaigns] = await Promise.all([
         prevFbRes.json(), last7FbRes.json(),
       ]);
 
-      // FB provides both spend and result (lead) counts via extractResults() on each campaign.
+      if(native) {
+        const apply=async(rows,start,end)=>{
+          const data=await apiFetch('/api/mva/tracking-leads?start='+start+'&end='+end+'&mode='+mode);
+          if(!data.counts) throw Error('Hyros is still loading. Retry after the sync completes.');
+          const totals=new Map();
+          for(const a of allAds) totals.set(a.campaignId,(totals.get(a.campaignId)||0)+(data.counts[a.id]||0));
+          return rows.map(r=>({...r,results:totals.get(r.id)||0}));
+        };
+        [prevCampaigns,last7Campaigns]=await Promise.all([apply(prevCampaigns,fmtDate(prevStart),fmtDate(prevEnd)),apply(last7Campaigns,pacificDay(last7Start),pacificDay(last7End))]);
+      }
       const prevMap  = Object.fromEntries(prevCampaigns.map(c => [c.name, c]));
       const last7Map = Object.fromEntries(last7Campaigns.map(c => [c.name, c]));
       const names    = [...new Set([...Object.keys(prevMap), ...Object.keys(last7Map)])].sort();
@@ -1468,10 +1526,7 @@ export default function AdsTracking() {
   //   - cutoffDate (ad name cutoff): which ads to DISPLAY in the grid — filters adNames
   //     by ad creation date. Ads created before this date don't get a row at all.
   //   - leadCutoffDate: WHICH LEADS TO COUNT — only leads generated on or after this date
-  //     contribute to each cell. Implemented via activeAds being fetched from FB with
-  //     time_range=[leadCutoffDate, today], so a.results already represents leads in that
-  //     window (not lifetime). Ads that existed before the lead cutoff still appear in the
-  //     grid; their cell shows only the leads they generated after the cutoff.
+  //     contribute to each cell, with event counts applied by ad ID before grouping.
   const leadsMap = useMemo(() => {
     const map = {};
     for (const adName of adNames) { map[adName] = {}; for (const st of states) map[adName][st] = 0; }
@@ -1760,11 +1815,13 @@ export default function AdsTracking() {
   const [target,setTarget]=useState('');
   const [opportunity,setOpportunity]=useState('');
   const [explanation,setExplanation]=useState(null);
-  const rankingReady=useMemo(()=>hasRankingData(allAds),[allAds]);
+  const rankingAds=useMemo(()=>native && lifetime?.counts ? joinTracking(allAds,lifetime.counts).matched : allAds,[allAds,native,lifetime]);
+  const nativeRanking=!!(native && lifetime?.counts);
+  const rankingReady=useMemo(()=>hasRankingData(rankingAds),[rankingAds]);
   const rankingInput=useMemo(()=>({
-    ads:allAds, canonical:memberToCanonical, stateOf:a=>extractState(a.campaignName),
-    daily:allAdDailyInsights, states, hidden:deletedAds
-  }),[allAds,memberToCanonical,allAdDailyInsights,states,deletedAds]);
+    ads:rankingAds, canonical:memberToCanonical, stateOf:a=>extractState(a.campaignName),
+    daily:nativeRanking?allAdDailyInsights.map(r=>({...r,results:lifetime.byAd[r.ad_id]?.[r.date_start]||0})):allAdDailyInsights, states, hidden:deletedAds
+  }),[rankingAds,nativeRanking,lifetime,memberToCanonical,allAdDailyInsights,states,deletedAds]);
   const potential=useMemo(()=>rankingReady ? rankCreatives({...rankingInput,target}) : new Map(),[rankingReady,rankingInput,target]);
   const replay=useMemo(()=>explanation===''?replayPotential(rankingInput):null,[explanation,rankingInput]);
   function changeOpportunity(st,mode) {
@@ -1775,6 +1832,7 @@ export default function AdsTracking() {
   const opportunityTools=!rankingReady ? <small role="status">
     {syncing || !allAds.length ? 'Loading potential scores from Meta history...' : 'Potential unavailable. Synced ads have no spend and results. Retry Sync Now.'}
   </small> : <>
+    <small role="status">{nativeRanking ? 'Potential uses Hyros event history from '+history+' and Meta spend.' : 'Potential uses Meta history.'}{native && !nativeRanking && (lifetime?.error ? ' '+lifetime.error : ' Loading Hyros history...')}</small>
     <PotentialTools states={states} target={target} mode={opportunity} change={changeOpportunity}
       reset={()=>changeOpportunity('','')} explain={()=>setExplanation('')}/>
     {explanation!==null && (explanation==='' || potential.has(explanation)) &&
@@ -1967,7 +2025,7 @@ export default function AdsTracking() {
   }
 
   const { chartStart, chartEnd } = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = pacificDay();
     if (rangeStart && rangeEnd) return { chartStart: rangeStart, chartEnd: rangeEnd };
     if (chartPeriod === 'all')   return { chartStart: null, chartEnd: null };
     if (chartPeriod === 'today') return { chartStart: today, chartEnd: today };
@@ -1987,8 +2045,9 @@ export default function AdsTracking() {
       if (row.cpm) { fbMap[date].cpm_sum += parseFloat(row.cpm); fbMap[date].cpm_count++; }
     }
     // Only show dates we have CSV data for; clamp FB-only dates to earliest CSV upload
-    const csvDates = Object.keys(hyrosReportsByDate);
-    const earliestCsv = csvDates.length ? csvDates.sort()[0] : null;
+    const dataByDate=nativeReady ? report.daily : hyrosReportsByDate;
+    const csvDates = Object.keys(dataByDate);
+    const earliestCsv = nativeReady ? since : csvDates.length ? csvDates.sort()[0] : null;
     const allDates = new Set([
       ...Object.keys(fbMap).filter(d => earliestCsv && d >= earliestCsv),
       ...csvDates.filter(d => {
@@ -1999,13 +2058,13 @@ export default function AdsTracking() {
     ]);
     return [...allDates].sort().map(date => {
       const fb     = fbMap[date] || { spend: 0, cpm_sum: 0, cpm_count: 0 };
-      const leads  = hyrosReportsByDate[date] || 0;
+      const leads  = dataByDate[date] || 0;
       const spend  = +(fb.spend).toFixed(2);
       const cpm    = fb.cpm_count > 0 ? +(fb.cpm_sum / fb.cpm_count).toFixed(2) : null;
       const cpl    = leads > 0 && spend > 0 ? +(spend / leads).toFixed(2) : null;
       return { date: date.slice(5), leads, spend, cpm, cpl };
     });
-  }, [allDailyInsights, hyrosReportsByDate, chartStart, chartEnd]);
+  }, [allDailyInsights, hyrosReportsByDate, chartStart, chartEnd, nativeReady, report, since]);
 
 
   function saveAccountName(state, name) {
@@ -2069,6 +2128,7 @@ export default function AdsTracking() {
       .sort((a, b) => b.leads - a.leads);
 
     return {
+      leadSource:nativeReady?'Hyros '+mode:'Meta',
       dateRange: rangeStart && rangeEnd ? { start: rangeStart, end: rangeEnd } : { preset: chartPeriod || 'all' },
       totals: { spend: parseFloat(totalSpend.toFixed(2)), leads: totalLeads, cpl: overallCPL ? parseFloat(overallCPL) : null },
       byState,
@@ -2076,11 +2136,11 @@ export default function AdsTracking() {
       adCount: adNames.length,
       stateCount: states.length,
     };
-  }, [activeAds, adNames, states, leadsMap, spendGrid, caseGrid, rangeStart, rangeEnd, chartPeriod]);
+  }, [mode, nativeReady, activeAds, adNames, states, leadsMap, spendGrid, caseGrid, rangeStart, rangeEnd, chartPeriod]);
 
   // ── Render ──────────────────────────────────────────────────────────────────
   if (mobile) return (
-    <MobileTracking stateCountControl={<>{stateCountControl}{opportunityTools}</>}
+    <MobileTracking stateCountControl={<>{sourceControl}{stateCountControl}{opportunityTools}</>}
       potential={potential} openScore={setExplanation} rankFirst={sortKey==='potential'} releaseSort={()=>setSortKey('date')} discover={!!(opportunity||target)} adNames={visibleAdNames} grid={grid} states={states} stateLabel={accountLabel}
       createdOf={name => firstCreated[memberToCanonical[name] || name]}
       leadsSince={rangeAds ? `${rangeStart} to ${rangeEnd}` : leadCutoffEnabled ? leadCutoffDate : 'all time'}
@@ -2093,7 +2153,7 @@ export default function AdsTracking() {
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 24 }}>
         <div>
           <div className="tab-title">Ads Tracking</div>
-          <div className="tab-desc">Cumulative all-time leads per ad per account</div>
+          <div className="tab-desc">Leads and Meta spend by creative and state</div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -2190,6 +2250,7 @@ export default function AdsTracking() {
         </div>
       )}
 
+      {sourceControl}
       <CreativeLibrary ads={allAds} merges={allMergeGroups} deleted={deletedAds} />
 
       {/* Charts */}
@@ -2205,14 +2266,14 @@ export default function AdsTracking() {
           <div style={{ display: 'flex', gap: 4, marginLeft: 'auto', alignItems: 'center', flexWrap: 'wrap' }}>
             {CHART_PERIODS.map(p => (
               <button key={p.key} className={`btn btn--sm${chartPeriod === p.key ? ' btn--primary' : ''}`} onClick={() => {
-                const today = new Date().toISOString().slice(0, 10);
+                const today = pacificDay();
                 setChartPeriod(p.key);
                 if (p.key === 'all') {
                   setRangeStart(''); setRangeEnd('');
                 } else if (p.key === 'today') {
                   setRangeStart(today); setRangeEnd(today);
                 } else {
-                  const start = new Date(Date.now() - parseInt(p.key) * 864e5).toISOString().slice(0, 10);
+                  const start = pacificDay(Date.now() - (parseInt(p.key) - 1) * 864e5);
                   setRangeStart(start); setRangeEnd(today);
                 }
               }}>
@@ -2877,7 +2938,7 @@ export default function AdsTracking() {
 
       {/* Ad Detail Modal */}
       {adDetail && (
-        <AdDetailModal
+        <AdDetailModal mode={mode} native={native} initialStart={since} initialEnd={until} version={gridRefresh}
           adName={adDetail.adName}
           state={adDetail.state}
           allAds={allAds}
