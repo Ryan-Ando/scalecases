@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { createWidgetRouter } from '../routes/widget.js';
+import { createWidgetRouter, publicCampaigns, textCampaigns } from '../routes/widget.js';
 import { textSummary } from '../mva/hyrosStateCpl.js';
 
 const doc = {
@@ -12,9 +12,20 @@ const doc = {
   spendAvailable: true,
 };
 
+const grid = {
+  ok: true, generatedAt: '2026-12-15T15:00:00Z', goals: { TX: 300 }, note: 'Meta spend.',
+  windows: { d3: { start: '2026-12-13', end: '2026-12-15' }, d5: { start: '2026-12-11', end: '2026-12-15' }, d30: { start: '2026-11-16', end: '2026-12-15' } },
+  campaigns: [{
+    id: '1001', name: 'LSS TX', accountId: 'act_55', state: 'TX', brand: 'LSS', status: 'ACTIVE', goal: 300, cbo: true, dailyBudget: 500,
+    d3: { spend: 330, leads: 1, metaLeads: 2, cpl: 330 }, d5: { spend: 660, leads: 2, metaLeads: 3, cpl: 330 }, d30: { spend: 3300, leads: 11, metaLeads: 12, cpl: 300 },
+    adsets: [{ id: '2001', name: 'TX set A', status: 'ACTIVE', dailyBudget: null, d3: { spend: 300, leads: 1, metaLeads: 2, cpl: 300 }, d5: { spend: 600, leads: 2, metaLeads: 3, cpl: 300 }, d30: { spend: 3000, leads: 10, metaLeads: 12, cpl: 300 },
+      ads: [{ id: '3001', name: 'Secret ad name', status: 'ACTIVE' }] }],
+  }],
+};
+
 async function withServer(fn) {
   const app = express();
-  app.use('/api/widget', createWidgetRouter({ key: () => 'k1', getSnapshot: () => doc }));
+  app.use('/api/widget', createWidgetRouter({ key: () => 'k1', getSnapshot: () => doc, getGrid: () => grid }));
   const server = app.listen(0);
   try { await fn(`http://127.0.0.1:${server.address().port}`); } finally { server.close(); }
 }
@@ -38,6 +49,30 @@ test('widget route refuses a bad key and serves JSON and text with the right key
     assert.equal('spendField' in pub, false);
     assert.ok((await (await fetch(`${base}/api/widget/public/hyros-state-cpl.txt`)).text()).includes('CA (goal $300)'));
   });
+});
+
+test('public campaign grid serves campaigns and ad sets with links, never ads or a switch', async () => {
+  await withServer(async (base) => {
+    const pub = await (await fetch(`${base}/api/widget/public/campaigns-grid.json`)).json();
+    assert.equal(pub.ok, true);
+    assert.equal(pub.campaigns[0].name, 'LSS TX');
+    assert.equal(pub.campaigns[0].d5.cpl, 330);
+    assert.equal(pub.campaigns[0].adsets[0].d5.leads, 2);
+    assert.equal(pub.campaigns[0].adsManagerUrl, 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=55&selected_campaign_ids=1001');
+    assert.equal(pub.campaigns[0].adsets[0].adsManagerUrl, 'https://adsmanager.facebook.com/adsmanager/manage/adsets?act=55&selected_campaign_ids=1001&selected_adset_ids=2001');
+    assert.equal(pub.campaigns[0].adsets[0].switchesUrl, 'scriptable:///run?scriptName=Campaigns');
+    assert.equal(JSON.stringify(pub).includes('Secret ad name'), false);
+    assert.equal('ads' in pub.campaigns[0].adsets[0], false);
+    const text = await (await fetch(`${base}/api/widget/public/campaigns-grid.txt`)).text();
+    assert.ok(text.includes('LSS TX [On, goal $300, $500/day]: 3d CPL $330 (1 leads, $330); 5d CPL $330'));
+    assert.ok(text.includes('  - TX set A [On]: 3d CPL $300'));
+    assert.equal(text.includes('Secret ad name'), false);
+  });
+});
+
+test('public campaign grid without a dashboard says so', () => {
+  assert.equal(publicCampaigns({ ok: false, note: 'No dashboard yet.' }).campaigns.length, 0);
+  assert.equal(textCampaigns(null), 'Campaigns: no data yet.');
 });
 
 test('text summary without a report says so', () => {
