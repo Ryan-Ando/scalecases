@@ -4,7 +4,7 @@ import express from 'express';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { buildGrid, createCampaignsRouter, readStatusFile } from '../routes/campaigns.js';
+import { buildGrid, changeStatus, createCampaignsRouter, publicRateOk, readStatusFile } from '../routes/campaigns.js';
 
 const win = (spend, hyrosLeads, metaLeads = 0) => ({ spend, hyrosLeads, metaLeads, cpl: hyrosLeads ? spend / hyrosLeads : null });
 
@@ -141,4 +141,33 @@ test('status route validates, writes to Meta, remembers the change and the grid 
     assert.match((await denied.json()).error, /ads_management/);
     assert.equal(readStatusFile(path.join(dir, 'campaign-status.json')).history.length, 1);
   });
+});
+
+test('changeStatus refuses unknown ids when knownOnly, corrects the level for known ids, logs the caller', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'campaigns-cs-'));
+  const file = path.join(dir, 'campaign-status.json');
+  const calls = [];
+  const fetchStub = async (url, init) => { calls.push(url); return { json: async () => ({ success: true }) }; };
+  try {
+    const grid = buildGrid(dashboard);
+    const unknown = await changeStatus({ id: '424242', level: 'ad', status: 'PAUSED', grid, file, fetch: fetchStub, token: 't', knownOnly: true });
+    assert.equal(unknown.code, 404);
+    assert.equal(calls.length, 0);
+    const fixed = await changeStatus({ id: '3002', level: 'campaign', status: 'paused', grid, file, fetch: fetchStub, token: 't', knownOnly: true, ip: '203.0.113.9', now: Date.parse('2026-12-15T18:00:00Z') });
+    assert.equal(fixed.code, 200);
+    assert.equal(fixed.body.level, 'ad');
+    assert.equal(fixed.body.name, 'Ad two');
+    assert.equal(calls[0], 'https://graph.facebook.com/v19.0/3002');
+    assert.equal(readStatusFile(file).history[0].ip, '203.0.113.9');
+    const noToken = await changeStatus({ id: '3001', level: 'ad', status: 'ACTIVE', grid, file, fetch: fetchStub, token: '' });
+    assert.equal(noToken.code, 502);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('public rate guard allows max changes per window then refuses, and forgets old ones', () => {
+  const rate = { max: 2, windowMs: 1000 };
+  assert.equal(publicRateOk(1000, rate), true);
+  assert.equal(publicRateOk(1100, rate), true);
+  assert.equal(publicRateOk(1200, rate), false);
+  assert.equal(publicRateOk(2500, rate), true);
 });

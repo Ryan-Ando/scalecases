@@ -23,9 +23,21 @@ const grid = {
   }],
 };
 
+const statusCalls = [];
+let rateAllowed = true;
+async function fakeStatus(args) {
+  statusCalls.push(args);
+  const id = String(args.id || '');
+  if (!/^\d+$/.test(id)) return { code: 400, body: { ok: false, error: 'bad id' } };
+  const known = grid.campaigns.some(c => c.id === id || c.adsets.some(s => s.id === id));
+  if (args.knownOnly && !known) return { code: 404, body: { ok: false, error: 'unknown' } };
+  return { code: 200, body: { ok: true, id, level: args.level, status: String(args.status).toUpperCase() } };
+}
+
 async function withServer(fn) {
   const app = express();
-  app.use('/api/widget', createWidgetRouter({ key: () => 'k1', getSnapshot: () => doc, getGrid: () => grid }));
+  app.use(express.json());
+  app.use('/api/widget', createWidgetRouter({ key: () => 'k1', getSnapshot: () => doc, getGrid: () => grid, setStatus: fakeStatus, rateOk: () => rateAllowed }));
   const server = app.listen(0);
   try { await fn(`http://127.0.0.1:${server.address().port}`); } finally { server.close(); }
 }
@@ -51,7 +63,7 @@ test('widget route refuses a bad key and serves JSON and text with the right key
   });
 });
 
-test('public campaign grid serves campaigns and ad sets with links, never ads or a switch', async () => {
+test('public campaign grid serves campaigns and ad sets with links, never ads', async () => {
   await withServer(async (base) => {
     const pub = await (await fetch(`${base}/api/widget/public/campaigns-grid.json`)).json();
     assert.equal(pub.ok, true);
@@ -61,12 +73,34 @@ test('public campaign grid serves campaigns and ad sets with links, never ads or
     assert.equal(pub.campaigns[0].adsManagerUrl, 'https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=55&selected_campaign_ids=1001');
     assert.equal(pub.campaigns[0].adsets[0].adsManagerUrl, 'https://adsmanager.facebook.com/adsmanager/manage/adsets?act=55&selected_campaign_ids=1001&selected_adset_ids=2001');
     assert.equal(pub.campaigns[0].adsets[0].switchesUrl, 'scriptable:///run?scriptName=Campaigns');
+    assert.equal(pub.campaigns[0].adsets[0].offUrl, '/api/widget/public/campaigns-status.json?id=2001&status=PAUSED');
+    assert.equal(pub.campaigns[0].onUrl, '/api/widget/public/campaigns-status.json?id=1001&status=ACTIVE');
+    assert.ok(pub.switches.how.includes('campaigns-status.json'));
     assert.equal(JSON.stringify(pub).includes('Secret ad name'), false);
     assert.equal('ads' in pub.campaigns[0].adsets[0], false);
     const text = await (await fetch(`${base}/api/widget/public/campaigns-grid.txt`)).text();
     assert.ok(text.includes('LSS TX [On, goal $300, $500/day]: 3d CPL $330 (1 leads, $330); 5d CPL $330'));
     assert.ok(text.includes('  - TX set A [On]: 3d CPL $300'));
     assert.equal(text.includes('Secret ad name'), false);
+  });
+});
+
+test('public switch accepts GET and POST without a key, only for ids in the grid, and honours the rate guard', async () => {
+  await withServer(async (base) => {
+    statusCalls.length = 0;
+    const get = await fetch(`${base}/api/widget/public/campaigns-status.json?id=2001&status=PAUSED`);
+    assert.equal(get.status, 200);
+    assert.deepEqual(await get.json(), { ok: true, id: '2001', level: 'campaign', status: 'PAUSED' });
+    assert.equal(statusCalls[0].knownOnly, true);
+    assert.equal(statusCalls[0].grid.campaigns[0].id, '1001');
+    const post = await fetch(`${base}/api/widget/public/campaigns-status.json`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: '1001', level: 'campaign', status: 'ACTIVE' }) });
+    assert.equal(post.status, 200);
+    assert.equal((await post.json()).status, 'ACTIVE');
+    assert.equal((await fetch(`${base}/api/widget/public/campaigns-status.json?id=777&status=PAUSED`)).status, 404);
+    assert.equal((await fetch(`${base}/api/widget/public/campaigns-status.json`, { method: 'OPTIONS' })).status, 204);
+    rateAllowed = false;
+    try { assert.equal((await fetch(`${base}/api/widget/public/campaigns-status.json?id=2001&status=PAUSED`)).status, 429); }
+    finally { rateAllowed = true; }
   });
 });
 

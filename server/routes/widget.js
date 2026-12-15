@@ -8,11 +8,9 @@
 // <slug> is widgetKey(): derived from APP_PASSWORD, so changing the password rotates every link.
 // Anyone holding the exact URL can read the state totals; nothing else on the site is reachable.
 import { Router } from 'express';
-import path from 'path';
 import { widgetKey } from './auth.js';
 import { snapshot, textSummary } from '../mva/hyrosStateCpl.js';
-import { buildGrid, readStatusFile, statusFile } from './campaigns.js';
-import { mvaRoot, readJson } from '../mva/store.js';
+import { changeStatus, currentGrid, publicRateOk, statusFile } from './campaigns.js';
 
 // Public form, no secret anywhere (Levi, Dec 14, 2026: the Claude app's widget builder refuses
 // any URL that carries a key). Only the aggregate state numbers are served: state, CPL, leads,
@@ -33,16 +31,23 @@ export function publicView(doc) {
   };
 }
 
-// Public campaign grid for the Claude app widget (Levi, Dec 15, 2026): what /api/campaigns/grid
-// returns, minus the ads. Campaign and ad set names, Meta ids, spend, Hyros leads, CPL, budgets
-// and status are readable by anyone holding the URL. No switch is exposed here: pausing stays
-// behind the login (POST /api/campaigns/status). Each row carries two links instead: the
-// Scriptable "Campaigns" full view, which is signed in and has the switches, and the object in
-// Meta Ads Manager.
+// Public campaign grid and switches for the Claude app widget (Levi, Dec 15, 2026: "make them
+// both public", after being told anyone holding the URL can read the names and numbers AND pause
+// or resume the ads). The grid is /api/campaigns/grid minus the ads. The switch accepts GET or
+// POST with no key, only for ids that appear in the current grid, at most PUBLIC_RATE changes per
+// window; every change is logged with the caller's address (GET /api/campaigns/history).
 //   /api/widget/public/campaigns-grid.json
 //   /api/widget/public/campaigns-grid.txt
+//   /api/widget/public/campaigns-status.json?id=<meta id>&status=ACTIVE|PAUSED   (GET or POST JSON)
+// Each row also links to the Scriptable full view and to Meta Ads Manager.
 const ADS_MANAGER = 'https://adsmanager.facebook.com/adsmanager/manage';
 export const SWITCHES_URL = 'scriptable:///run?scriptName=Campaigns';
+export const PUBLIC_STATUS_PATH = '/api/widget/public/campaigns-status.json';
+
+// Render fronts the server with a proxy; the first forwarded address is the caller.
+function callerIp(req) {
+  return (req.get('x-forwarded-for') || '').split(',')[0].trim() || req.ip || '';
+}
 
 function acctNumber(id) {
   return String(id || '').replace(/^act_/, '');
@@ -56,18 +61,24 @@ export function publicCampaigns(grid) {
     generatedAt: grid.generatedAt,
     windows: grid.windows,
     goals: grid.goals || {},
-    switches: { url: SWITCHES_URL, note: 'On/Off switches live in the Scriptable "Campaigns" script (signed in on the phone). Each row also links to Meta Ads Manager.' },
+    switches: {
+      url: PUBLIC_STATUS_PATH,
+      how: 'GET or POST ' + PUBLIC_STATUS_PATH + '?id=<campaign, ad set or ad id>&status=PAUSED (off) or ACTIVE (on). Answers {ok, id, level, status, name}. Only ids in this grid are accepted.',
+      scriptable: SWITCHES_URL,
+    },
     campaigns: (grid.campaigns || []).map(c => {
       const act = acctNumber(c.accountId);
       return {
         id: c.id, name: c.name, state: c.state, brand: c.brand, status: c.status, goal: c.goal ?? null,
         dailyBudget: c.dailyBudget ?? null, cbo: Boolean(c.cbo), changedAt: c.changedAt || null,
         d3: cell(c.d3), d5: cell(c.d5), d30: cell(c.d30),
+        offUrl: `${PUBLIC_STATUS_PATH}?id=${c.id}&status=PAUSED`, onUrl: `${PUBLIC_STATUS_PATH}?id=${c.id}&status=ACTIVE`,
         switchesUrl: SWITCHES_URL,
         adsManagerUrl: act ? `${ADS_MANAGER}/campaigns?act=${act}&selected_campaign_ids=${c.id}` : null,
         adsets: (c.adsets || []).map(s => ({
           id: s.id, name: s.name, status: s.status, dailyBudget: s.dailyBudget ?? null, changedAt: s.changedAt || null,
           d3: cell(s.d3), d5: cell(s.d5), d30: cell(s.d30),
+          offUrl: `${PUBLIC_STATUS_PATH}?id=${s.id}&status=PAUSED`, onUrl: `${PUBLIC_STATUS_PATH}?id=${s.id}&status=ACTIVE`,
           switchesUrl: SWITCHES_URL,
           adsManagerUrl: act ? `${ADS_MANAGER}/adsets?act=${act}&selected_campaign_ids=${c.id}&selected_adset_ids=${s.id}` : null,
         })),
@@ -87,15 +98,11 @@ export function textCampaigns(grid) {
     out.push(`${c.name} [${status(c.status)}${c.goal != null ? `, goal ${money(c.goal)}` : ''}${c.dailyBudget != null ? `, ${money(c.dailyBudget)}/day` : ''}]: ${w(c)}`);
     for (const s of c.adsets || []) out.push(`  - ${s.name} [${status(s.status)}]: ${w(s)}`);
   }
-  out.push(`Switches: ${SWITCHES_URL} (Scriptable, signed in).`);
+  out.push(`Switch: ${PUBLIC_STATUS_PATH}?id=<id>&status=PAUSED or ACTIVE.`);
   return out.join('\n');
 }
 
-function liveGrid() {
-  return buildGrid(readJson(path.join(mvaRoot(), 'dashboard.json'), null), { overrides: readStatusFile(statusFile()).overrides, now: Date.now() });
-}
-
-export function createWidgetRouter({ key = widgetKey, getSnapshot = snapshot, getGrid = liveGrid } = {}) {
+export function createWidgetRouter({ key = widgetKey, getSnapshot = snapshot, getGrid = () => currentGrid(), setStatus = changeStatus, rateOk = publicRateOk } = {}) {
   const router = Router();
   const send = (res, format) => {
     res.set('Cache-Control', 'no-store');
@@ -110,6 +117,24 @@ export function createWidgetRouter({ key = widgetKey, getSnapshot = snapshot, ge
     if (req.params.ext === 'txt') return res.type('text/plain').send(textSummary({ ...doc, lastError: null }));
     res.json(publicView(doc));
   });
+  // The public switch. GET so a widget that can only open an address can use it; POST too.
+  const publicStatus = async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Access-Control-Allow-Origin', '*');
+    const q = { ...(req.query || {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) };
+    if (!rateOk()) return res.status(429).json({ ok: false, error: 'Too many switch changes; wait a few minutes' });
+    // level is taken from the grid for a known id; the query's level is only a fallback.
+    const { code, body } = await setStatus({ id: q.id, level: q.level || 'campaign', status: q.status, grid: getGrid(), ip: callerIp(req), knownOnly: true, token: process.env.FB_WRITE_TOKEN || process.env.FB_ACCESS_TOKEN });
+    res.status(code).json(body);
+  };
+  router.options('/public/campaigns-status.json', (_req, res) => {
+    res.set('Access-Control-Allow-Origin', '*');
+    res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type');
+    res.sendStatus(204);
+  });
+  router.get('/public/campaigns-status.json', publicStatus);
+  router.post('/public/campaigns-status.json', publicStatus);
   router.get('/public/campaigns-grid.:ext(json|txt)', (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.set('Access-Control-Allow-Origin', '*');

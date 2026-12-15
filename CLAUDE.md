@@ -110,7 +110,10 @@ Refresh in the full view calls `POST /api/mva/refresh` (live rebuild, 2-min cool
   (overrides + 500-entry history, `GET /api/campaigns/history`) and the grid shows the change until
   the next dashboard rebuild is newer. The route lives outside server/mva because that module must
   never hold the write token (isolation test).
-- **Public, keyless copy for the Claude app widget (Levi, 2026-12-15):**
-  `GET /api/widget/public/campaigns-grid.json|.txt` = the grid minus ads (campaign and ad set
-  names, Meta ids, spend, leads, CPL, budgets, status are readable by anyone with the URL). No
-  switch is public: each row carries `switchesUrl` (Scriptable full view) and `adsManagerUrl`.
+- **Public, keyless copy AND switch for the Claude app widget (Levi, 2026-12-15, "make them
+  both public" after the exposure was spelled out):** `GET /api/widget/public/campaigns-grid.json|.txt`
+  = the grid minus ads (campaign and ad set names, Meta ids, spend, leads, CPL, budgets, status
+  readable by anyone with the URL). `GET|POST /api/widget/public/campaigns-status.json?id=&status=`
+  pauses/resumes with no key: only ids in the current grid, `PUBLIC_RATE` (40 per 10 min,
+  process-wide), caller IP logged in the history. Rows carry `offUrl`/`onUrl`, `switchesUrl`
+  (Scriptable) and `adsManagerUrl`.

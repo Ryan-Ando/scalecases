@@ -34,10 +34,10 @@ export function readStatusFile(file = statusFile()) {
   return { overrides: doc?.overrides && typeof doc.overrides === 'object' ? doc.overrides : {}, history: Array.isArray(doc?.history) ? doc.history : [] };
 }
 
-export function rememberStatus({ file = statusFile(), id, level, status, name, campaignName, at = new Date().toISOString() }) {
+export function rememberStatus({ file = statusFile(), id, level, status, name, campaignName, at = new Date().toISOString(), ip = '' }) {
   const doc = readStatusFile(file);
   doc.overrides[id] = { level, status, at, name: name || '', campaignName: campaignName || '' };
-  doc.history.push({ id, level, status, at, name: name || '', campaignName: campaignName || '' });
+  doc.history.push({ id, level, status, at, name: name || '', campaignName: campaignName || '', ip: ip || '' });
   if (doc.history.length > HISTORY_CAP) doc.history = doc.history.slice(-HISTORY_CAP);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   writeJson(file, doc);
@@ -182,16 +182,49 @@ function applyOverrides(campaign, live) {
   if (own && own.status === 'ACTIVE' && campaign.status === 'ACTIVE' && !campaign.adsets.length) campaign.status = 'ACTIVE';
 }
 
-// Finds the names behind an id so the history reads well.
-function describe(grid, id) {
+// Finds the names behind an id so the history reads well, and whether the grid knows the id.
+export function describe(grid, id) {
   for (const c of grid.campaigns || []) {
-    if (c.id === id) return { name: c.name, campaignName: c.name };
+    if (c.id === id) return { known: true, level: 'campaign', name: c.name, campaignName: c.name };
     for (const s of c.adsets) {
-      if (s.id === id) return { name: s.name, campaignName: c.name };
-      for (const a of s.ads) if (a.id === id) return { name: a.name, campaignName: c.name };
+      if (s.id === id) return { known: true, level: 'adset', name: s.name, campaignName: c.name };
+      for (const a of s.ads) if (a.id === id) return { known: true, level: 'ad', name: a.name, campaignName: c.name };
     }
   }
-  return { name: '', campaignName: '' };
+  return { known: false, level: null, name: '', campaignName: '' };
+}
+
+// Public (keyless) callers get at most this many changes per window, process-wide.
+export const PUBLIC_RATE = { max: 40, windowMs: 10 * 60 * 1000 };
+const publicHits = [];
+export function publicRateOk(now = Date.now(), rate = PUBLIC_RATE) {
+  while (publicHits.length && now - publicHits[0] > rate.windowMs) publicHits.shift();
+  if (publicHits.length >= rate.max) return false;
+  publicHits.push(now);
+  return true;
+}
+
+// One status change: validation, the Meta write, the memory file. Shared by the logged-in
+// route and the public widget route. Returns { code, body } for the HTTP answer.
+export async function changeStatus({ id, level, status, grid, file = statusFile(), now = Date.now(), fetch: doFetch = globalThis.fetch, token, ip = '', knownOnly = false }) {
+  id = String(id || '').trim();
+  level = String(level || '').trim();
+  status = String(status || '').trim().toUpperCase();
+  if (!/^\d{1,30}$/.test(id)) return { code: 400, body: { ok: false, error: 'id must be a Meta object id' } };
+  if (!LEVELS.includes(level)) return { code: 400, body: { ok: false, error: 'level must be campaign, adset or ad' } };
+  if (!STATUSES.includes(status)) return { code: 400, body: { ok: false, error: 'status must be ACTIVE or PAUSED' } };
+  const names = describe(grid, id);
+  if (knownOnly && !names.known) return { code: 404, body: { ok: false, error: 'That id is not in the current grid' } };
+  if (names.known && names.level !== level) level = names.level;
+  try {
+    await setMetaStatus({ id, status, fetch: doFetch, token });
+  } catch (error) {
+    console.warn('[campaigns] status change failed', id, status, error.message);
+    return { code: 502, body: { ok: false, error: error.message } };
+  }
+  rememberStatus({ file, id, level, status, at: new Date(now).toISOString(), name: names.name, campaignName: names.campaignName, ip });
+  console.log(`[campaigns] ${status} ${level} ${id} ${names.name} [${names.campaignName}]${ip ? ' from ' + ip : ''}`);
+  return { code: 200, body: { ok: true, id, level, status, name: names.name, campaignName: names.campaignName } };
 }
 
 function publicError(message) {
@@ -215,12 +248,16 @@ export async function setMetaStatus({ id, status, fetch: doFetch = globalThis.fe
   return true;
 }
 
+export function currentGrid({ root = () => mvaRoot(), file = () => statusFile(), now = () => Date.now() } = {}) {
+  return buildGrid(readJson(path.join(root(), 'dashboard.json'), null), { overrides: readStatusFile(file()).overrides, now: now() });
+}
+
 export function createCampaignsRouter({
   root = () => mvaRoot(), file = () => statusFile(), now = () => Date.now(),
   fetch: doFetch = globalThis.fetch, token = () => process.env.FB_WRITE_TOKEN || process.env.FB_ACCESS_TOKEN,
 } = {}) {
   const router = Router();
-  const grid = () => buildGrid(readJson(path.join(root(), 'dashboard.json'), null), { overrides: readStatusFile(file()).overrides, now: now() });
+  const grid = () => currentGrid({ root, file, now });
 
   // GET /api/campaigns/grid
   router.get('/grid', (_req, res) => {
@@ -236,22 +273,8 @@ export function createCampaignsRouter({
 
   // POST /api/campaigns/status { id, level: campaign|adset|ad, status: ACTIVE|PAUSED }
   router.post('/status', async (req, res) => {
-    const id = String(req.body?.id || '').trim();
-    const level = String(req.body?.level || '').trim();
-    const status = String(req.body?.status || '').trim().toUpperCase();
-    if (!/^\d{1,30}$/.test(id)) return res.status(400).json({ ok: false, error: 'id must be a Meta object id' });
-    if (!LEVELS.includes(level)) return res.status(400).json({ ok: false, error: 'level must be campaign, adset or ad' });
-    if (!STATUSES.includes(status)) return res.status(400).json({ ok: false, error: 'status must be ACTIVE or PAUSED' });
-    const names = describe(grid(), id);
-    try {
-      await setMetaStatus({ id, status, fetch: doFetch, token: token() });
-    } catch (error) {
-      console.warn('[campaigns] status change failed', id, status, error.message);
-      return res.status(502).json({ ok: false, error: error.message });
-    }
-    rememberStatus({ file: file(), id, level, status, at: new Date(now()).toISOString(), ...names });
-    console.log(`[campaigns] ${status} ${level} ${id} ${names.name} [${names.campaignName}]`);
-    res.json({ ok: true, id, level, status, ...names });
+    const { code, body } = await changeStatus({ ...(req.body || {}), grid: grid(), file: file(), now: now(), fetch: doFetch, token: token(), ip: (req.get('x-forwarded-for') || '').split(',')[0].trim() || req.ip });
+    res.status(code).json(body);
   });
 
   return router;
