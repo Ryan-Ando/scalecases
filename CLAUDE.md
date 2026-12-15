@@ -100,6 +100,8 @@ Tapping the widget runs the script in-app, which presents a WebView: tap a campa
 (3/5/30-day spend, leads, CPL, Meta leads, budget, goal), its ad sets and ads, and On/Off switches
 at all three levels. The page talks to the script through `__wait(completion)` / `send()`
 (the server's CORS allowlist blocks direct fetches from the WebView).
+Refresh in the full view calls `POST /api/mva/refresh` (live rebuild, 2-min cooldown) and polls
+`GET /api/mva/status` until it finishes, then re-reads the grid.
 - `GET /api/campaigns/grid` reshapes `DATA_DIR/mva-bot/dashboard.json` (no live Meta/Hyros call,
   so at most ~2 h old): `stateTotals.campaigns` for all-status spend/leads, `adsets[]` for the
   active tree. Campaign status is ACTIVE when any ad set is active, else OFF.

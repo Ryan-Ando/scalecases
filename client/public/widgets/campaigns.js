@@ -18,7 +18,8 @@
 //
 // Data: GET /api/campaigns/grid on the Scale Cases server, built from the MVA dashboard the server
 // rebuilds every two hours (Meta spend, all statuses; Hyros Last Click leads; Pacific days ending
-// today). Switches: POST /api/campaigns/status, which sets the status in Meta with the write
+// today). Refresh in the full view starts a rebuild now (POST /api/mva/refresh, live Meta + Hyros
+// calls, about a minute, one per 2 minutes) and waits for it. Switches: POST /api/campaigns/status, which sets the status in Meta with the write
 // token and shows the change at once; the next dashboard rebuild confirms it.
 
 const SERVER = 'https://scalecases-server.onrender.com';
@@ -86,6 +87,44 @@ async function api(token, path, method, payload) {
 }
 
 const fetchGrid = token => api(token, '/api/campaigns/grid');
+
+// Status code + body, for the rebuild endpoint's 202 / 409 / 429 answers.
+async function apiRaw(token, path, method) {
+  const req = new Request(SERVER + path);
+  req.method = method || 'GET';
+  req.headers = { Authorization: 'Bearer ' + token };
+  req.timeoutInterval = 30;
+  const body = await req.loadJSON();
+  if (body && body.login) throw Object.assign(new Error('Not logged in'), { login: true });
+  return { status: req.response ? req.response.statusCode : 200, body };
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// POST /api/mva/refresh rebuilds the dashboard with live Meta + Hyros calls (the Mva tab's
+// "Refresh data"). One run at a time, one manual start per 2 minutes. Waits for it to finish.
+async function rebuild(token, say) {
+  const started = await apiRaw(token, '/api/mva/refresh', 'POST');
+  if (started.status === 429) {
+    const wait = started.body && started.body.retryAfterSeconds;
+    await say('Rebuilt less than 2 minutes ago' + (wait ? ', try again in ' + wait + ' s' : '') + '. Showing the latest.');
+    return 'cooldown';
+  }
+  if (started.status !== 202 && started.status !== 409) throw new Error('Rebuild refused (' + started.status + ')');
+  const t0 = Date.now();
+  for (let i = 0; i < 72; i++) {
+    await sleep(5000);
+    const st = await apiRaw(token, '/api/mva/status');
+    const b = st.body || {};
+    if (!b.running && b.finishedAt && Date.parse(b.finishedAt) >= t0 - 60000) {
+      if (b.lastError) throw new Error('Rebuild failed: ' + b.lastError);
+      return 'done';
+    }
+    if (!b.running && !b.finishedAt) return 'done';
+    await say('Pulling fresh numbers… ' + Math.round((Date.now() - t0) / 1000) + ' s');
+  }
+  throw new Error('Still rebuilding after 6 minutes; pull to refresh later');
+}
 
 // Quiet self-update: the new code runs next time this script opens.
 async function selfUpdate() {
@@ -265,6 +304,7 @@ function cplClass(cell,goal){if(!cell||!cell.leads)return cell&&cell.spend>0?'wa
 function dotColor(s){return s==='ACTIVE'?'var(--good)':/PAUSED/.test(s||'')?'var(--bad)':'var(--off)';}
 function statusLabel(s){return s==='ACTIVE'?'On':s==='PAUSED'?'Off':s==='CAMPAIGN_PAUSED'?'Campaign off':s==='ADSET_PAUSED'?'Ad set off':s==='OFF'?'Off':s||'';}
 function when(iso){var d=new Date(iso);if(isNaN(d))return '';return new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(d)+' PT';}
+function progress(t){document.getElementById('sub').textContent=t;}
 function toast(t){var el=document.getElementById('toast');el.textContent=t;el.classList.add('show');clearTimeout(el._t);el._t=setTimeout(function(){el.classList.remove('show');},2600);}
 function sw(id,level,status,name){
   var on=status==='ACTIVE',locked=status==='CAMPAIGN_PAUSED'||status==='ADSET_PAUSED';
@@ -324,7 +364,7 @@ document.addEventListener('click',function(e){
   var set=t.closest&&t.closest('[data-set]');if(set){SETS[set.dataset.set]=!SETS[set.dataset.set];render(DOC);return;}
   var head=t.closest&&t.closest('[data-toggle]');if(head){OPEN[head.dataset.toggle]=!OPEN[head.dataset.toggle];render(DOC);return;}
   var chip=t.closest&&t.closest('.chip[data-f]');if(chip){FILTER=chip.dataset.f;document.querySelectorAll('.chip[data-f]').forEach(function(c){c.classList.toggle('on',c===chip);});render(DOC);return;}
-  if(t.id==='refresh'){document.getElementById('sub').textContent='Refreshing…';send({type:'refresh'});}
+  if(t.id==='refresh'){progress('Asking the server to pull fresh Meta and Hyros numbers…');send({type:'rebuild'});}
 });
 </script></body></html>`;
 
@@ -341,6 +381,14 @@ async function fullView(token, doc) {
       if (msg.type === 'refresh') {
         const fresh = await fetchGrid(token);
         await wv.evaluateJavaScript('render(' + JSON.stringify(fresh) + ')');
+      } else if (msg.type === 'rebuild') {
+        const say = text => wv.evaluateJavaScript('progress(' + JSON.stringify(text) + ')');
+        let outcome = 'done';
+        try { outcome = await rebuild(token, say); }
+        catch (e) { if (closed) break; await wv.evaluateJavaScript('toast(' + JSON.stringify(String(e.message || e)) + ')'); }
+        const fresh = await fetchGrid(token);
+        await wv.evaluateJavaScript('render(' + JSON.stringify(fresh) + ')');
+        if (outcome === 'done') await wv.evaluateJavaScript('toast("Fresh numbers pulled")');
       } else if (msg.type === 'status') {
         const result = await api(token, '/api/campaigns/status', 'POST', { id: msg.id, level: msg.level, status: msg.status });
         if (!result || !result.ok) throw new Error((result && result.error) || 'Meta refused the change');
