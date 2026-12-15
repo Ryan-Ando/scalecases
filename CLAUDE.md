@@ -92,3 +92,19 @@ imports routes/hyros, sheets, ghl, digest or facebook (tests/mva-isolation.test.
   scripts: `/api/widget/u/<widgetKey()>/…` and `?key=`; widgetKey() is an HMAC of APP_PASSWORD.
   "Copy widget link" on the card fetches the public URL from `/api/mva/widget-link`.
 - Client mva tests use node:test, not vitest: `node --test client/src/*.test.js`.
+
+## Campaigns widget (server/routes/campaigns.js, client/public/widgets/campaigns.js)
+Second Scriptable widget (installer `widgets/install-campaigns.js`, script name "Campaigns", same
+Keychain login as Hyros CPL). Home screen: campaign grid with 3d/5d CPL and leads (large adds 30d).
+Tapping the widget runs the script in-app, which presents a WebView: tap a campaign to expand
+(3/5/30-day spend, leads, CPL, Meta leads, budget, goal), its ad sets and ads, and On/Off switches
+at all three levels. The page talks to the script through `__wait(completion)` / `send()`
+(the server's CORS allowlist blocks direct fetches from the WebView).
+- `GET /api/campaigns/grid` reshapes `DATA_DIR/mva-bot/dashboard.json` (no live Meta/Hyros call,
+  so at most ~2 h old): `stateTotals.campaigns` for all-status spend/leads, `adsets[]` for the
+  active tree. Campaign status is ACTIVE when any ad set is active, else OFF.
+- `POST /api/campaigns/status {id, level, status}` sets ACTIVE|PAUSED in Meta with FB_WRITE_TOKEN
+  (same call as the digest's "kill N"), remembers it in `DATA_DIR/campaign-status.json`
+  (overrides + 500-entry history, `GET /api/campaigns/history`) and the grid shows the change until
+  the next dashboard rebuild is newer. The route lives outside server/mva because that module must
+  never hold the write token (isolation test).
