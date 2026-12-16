@@ -15,7 +15,7 @@ export function actionRank(action) {
   return RANK[action] ?? 9;
 }
 
-export const RULE_VERSION = 'v2.9-health';
+export const RULE_VERSION = 'v3.0-hard-cap';
 
 export function evaluate(metrics, state, config) {
   const goal = config.goals[state] ?? 300;
@@ -33,6 +33,14 @@ export function evaluate(metrics, state, config) {
     killIds: action === 'Kill' ? ['levi-' + rule] : [],
   });
 
+  const cap = state === 'FL' ? 300 : 600;
+  // Compare total spend before rounding displayed CPL. Zero leads use a spend cap.
+  if (valid(d5) && Math.round(spend * 100) > cap * 100 * Math.max(1, leads)) {
+    const metric = leads ? 'CPL over the limit on $' + spend.toFixed(2) + ' spend and ' + leads + (leads === 1 ? ' lead' : ' leads')
+      : 'spend over the limit at $' + spend.toFixed(2) + ' with zero leads';
+    return result('Kill', 'hard-cap', '5D ' + metric + '. Hard limit $' + cap +
+      (state === 'FL' ? ' in Florida' : '') + '. No recovery or morning hold applies.');
+  }
   if (!valid(d5) || !valid(d3)) return result('Watch', 'data', 'Missing 5D or 3D metrics');
   const recentRisk = d3.hyrosLeads ? !meets(d3, goal) : d3.spend >= goal * 0.6;
   const afterLead = w => w.spend / (w.hyrosLeads + 1);

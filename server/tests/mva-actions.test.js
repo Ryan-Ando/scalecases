@@ -54,7 +54,7 @@ test('5D controls scaling and a weak 3D vetoes it even with strong 5D CPL', () =
   assert.equal(score(w(2000,4),w(500,3)).action,'Watch');
   assert.equal(score(w(1800,5),w(1800,5),{ hour:9, complete:w(0,0) }).action,'Cut 20%');
   assert.equal(score(null,w(1200,1)).action,'Watch');
-  assert.equal(score(w(1200,1),null).action,'Watch');
+  assert.equal(score(w(1200,1),null).rule,'hard-cap');
 });
 
 test('one extra conversion in either window prevents Kill, including equality', () => {
@@ -76,7 +76,7 @@ test('state goals, zero-lead watch threshold and quality signals', () => {
     assert.equal(call(goal-50,0).action,'Watch');
     assert.equal(call(goal,1).action,'Keep');
     assert.equal(call(goal+50,1).action,'Watch');
-    assert.equal(call(2*goal,1).action,'Watch');
+    assert.equal(call(2*goal,1).action,2*goal > (state==='FL'?300:600) ? 'Kill' : 'Watch');
     assert.equal(call(2*goal+1,1).action,'Kill');
     assert.equal(call(goal*1.8,3).action,'Scale hard');
   }
@@ -259,7 +259,7 @@ test('morning reviews use prior PT dates and separate audit versions', () => {
 
 test('5D learning lab excludes earlier calls and uses 5D for scaling outcomes', () => {
   const outcome = { cpl5d:250, cpl3d:410, action:'Watch' };
-  const current = { version:'v2.9-health', action:'Scale', inputs:{goal:300,rule:'7'}, outcomes:{d7:outcome} };
+  const current = { version:'v3.0-hard-cap', action:'Scale', inputs:{goal:300,rule:'7'}, outcomes:{d7:outcome} };
   const old = {...current, version:'v2.6-levi'};
   assert.equal(outcomeMatches(current,outcome),true);
   assert.equal(outcomeMatches(old,outcome),false);
@@ -268,7 +268,7 @@ test('5D learning lab excludes earlier calls and uses 5D for scaling outcomes', 
   assert.equal(groups[0].onGoal,1);
 });
 
-test('every Kill remains above goal after one additional lead in each window', () => {
+test('every non-cap Kill remains above goal after one additional lead in each window', () => {
   let kills = 0;
   for (const goal of [150,300,350,400]) {
     for (let n = 0; n <= 6; n++) for (let extra = 0; extra <= 3; extra++) {
@@ -276,6 +276,7 @@ test('every Kill remains above goal after one additional lead in each window', (
         const d3 = w(goal*(n+1)+delta,n);
         const d5 = w(d3.spend+older,n+extra);
         const result = evaluate({d3,d5},'TEST',{goals:{TEST:goal}});
+        if (result.rule === 'hard-cap') { assert.ok(d5.spend > 600*Math.max(1,d5.hyrosLeads)); continue; }
         if (result.action !== 'Kill') continue;
         kills++;
         for (const window of [d3,d5]) assert.ok(window.spend/(window.hyrosLeads+1)>goal);
@@ -283,4 +284,23 @@ test('every Kill remains above goal after one additional lead in each window', (
     }
   }
   assert.ok(kills>0);
+});
+
+test('5D hard cap takes precedence over protection, morning holds and high volume cuts', () => {
+  for (const state of ['FL','TX','CA','WA','AZ']) {
+    const cap = state === 'FL' ? 300 : 600;
+    for (const leads of [0,1,2,8]) {
+      const decide = spend => evaluate({
+        d5:{spend,hyrosLeads:leads}, d3:{spend:5,hyrosLeads:Math.min(1,leads)},
+        ageDays:20, hour:8, complete:{spend:10,hyrosLeads:1}, d30:{spend:200,hyrosLeads:5}
+      },state,{goals:{FL:150,TX:400,WA:350}});
+      if (leads === 8) assert.equal(evaluate({d5:{spend:8*cap+1,hyrosLeads:8},d3:{spend:8*cap+1,hyrosLeads:8}},state,{goals:{}}).rule,'hard-cap');
+      const boundary = cap * Math.max(1,leads);
+      assert.notEqual(decide(boundary).rule,'hard-cap');
+      const result = decide(boundary+0.01);
+      assert.equal(result.action,'Kill');
+      assert.equal(result.rule,'hard-cap');
+      assert.ok(result.reason.includes('$'+cap));
+    }
+  }
 });

@@ -13,7 +13,6 @@ import { allStatesButton, allStatesRow, allStatesUpdated } from './mvaAllStates.
 
 import AdFeedbackMenu from './AdFeedbackMenu.jsx';
 import MvaHypotheses from './MvaHypotheses.jsx';
-import MvaStateCpl from './MvaStateCpl.jsx';
 import { FBCC_NOTE, WEBSITE_LEADS_ONLY_LABEL, fbccCell, fbccStateCell, fbccTag, isWebsiteLeadsOnly } from './mvaFbcc.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
@@ -534,7 +533,7 @@ export function MvaAdsBotView() {
           <h1 style={{ fontSize: 20, marginBottom: 4 }}>MVA Ads Bot</h1>
           <small>{status?.schedule?.enabled === false ? 'Scheduler off' : 'Next review ' + nextReview(now)}</small>
           <details><summary>Read only · {doc?.ruleVersion || 'Legacy snapshot'} · Hyros leads only</summary>
-            <p>{doc?.ruleVersion === 'v2.9-health' ? '5D drives recommendations. Weak 3D performance blocks scaling. One extra lead reaching goal usually protects a Watch. See Learning Lab for the early Kill exception. The morning guard runs before 1 PM Pacific.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
+            <p>{doc?.ruleVersion === 'v3.0-hard-cap' ? '5D CPL above $600 ($300 in Florida) always triggers Kill. With zero leads the same limit applies to spend. Below the cap, 3D performance, recovery and morning checks still apply.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
             <p>State CPL uses all campaigns across accounts and state-attributed Hyros leads. Earlier cuts require complete 5D totals and at least five state leads.</p>
             <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div></details>
         </div>
@@ -563,7 +562,6 @@ export function MvaAdsBotView() {
         </div>
       </div>
       {loaded && <FreshnessBanner status={status} dashboard={doc} now={now} />}
-      <MvaStateCpl />
       {error && <div style={{ color: '#fb9292', marginBottom: 12 }}>{error}</div>}
       {doc && doc.ready === false && <div style={{ color: 'var(--text-muted)', marginBottom: 12 }}>No snapshot yet. The scheduler publishes the first one between 7:00 and 23:00 Pacific.</div>}
       {(doc?.unavailableAccounts || []).length > 0 && (
@@ -638,7 +636,7 @@ export function MvaAdsBotView() {
 
       {!!audit?.study?.length && <details style={{ marginTop: 12 }}>
         <summary>{audit?.version || 'v2.6'} learning lab | Day 7 outcomes</summary>
-        <p>Each row groups calls by action and rule. On goal uses {audit?.version === 'v2.9-health' ? '5D' : '3D'} Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
+        <p>Each row groups calls by action and rule. On goal uses {['v2.9-health','v3.0-hard-cap'].includes(audit?.version) ? '5D' : '3D'} Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
         <table>
           <thead><tr>{['Action / rule', 'Calls', 'Observed', 'On goal', 'Watch', 'Kill'].map(label =>
             <th key={label} style={{ padding: 8 }}>{label}</th>)}</tr></thead>
