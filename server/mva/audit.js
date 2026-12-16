@@ -6,8 +6,7 @@ export function outcomeMatches(prediction, outcome) {
   if (prediction.action === 'Cut 20%') return null; // No validated outcome criterion yet.
   if (!outcome) return false;
   if (prediction.action === 'Kill') {
-    const off = /PAUSED|ARCHIVED|DELETED/i.test(outcome.status || '');
-    return off || outcome.action === 'Kill';
+    return outcome.action === 'Kill';
   }
   if (prediction.action.startsWith('Scale')) {
     if (prediction.inputs?.goal == null) return outcome.action.startsWith('Scale') || outcome.action === 'Keep';
@@ -30,7 +29,6 @@ function inputsOf(row) {
     cpm3d: row.cpm,
     uniqueClicks3d: row.windows.d3.uniqueClicks,
     goal: row.goal,
-    status: row.status,
     spend5d: row.windows.d5.spend,
     leads5d: row.windows.d5.hyrosLeads,
     spend30d: row.windows.d30.spend,
@@ -43,7 +41,6 @@ function inputsOf(row) {
 function outcomeOf(row) {
   return {
     action: row.action,
-    status: row.status,
     cpl3d: row.windows.d3.cpl,
     cpl5d: row.windows.d5.cpl,
     spend3d: row.windows.d3.spend,

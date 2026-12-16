@@ -1,5 +1,4 @@
-import Health, { Research } from './MvaHealth.jsx';
-import RecoveryLab from './MvaRecoveryLab.jsx';
+import Health from './MvaHealth.jsx';
 import DecisionWhy from './MvaDecisionWhy.jsx';
 import ReviewBoard from './MvaReviewBoard.jsx';
 import { actions as ACTIONS, changes, nextReview, readPref, remember } from './mvaReview.js';
@@ -12,7 +11,7 @@ import { IDLE, refreshView, runRefreshFlow } from './mvaRefresh.js';
 import { allStatesButton, allStatesRow, allStatesUpdated } from './mvaAllStates.js';
 
 import AdFeedbackMenu from './AdFeedbackMenu.jsx';
-import MvaHypotheses from './MvaHypotheses.jsx';
+import Flashcards from './MvaFlashcards.jsx';
 import { FBCC_NOTE, WEBSITE_LEADS_ONLY_LABEL, fbccCell, fbccStateCell, fbccTag, isWebsiteLeadsOnly } from './mvaFbcc.js';
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
@@ -609,48 +608,7 @@ export function MvaAdsBotView() {
         </section>
 
       )}
-      {tab === 'Learning Lab' && <div>
-      {(doc?.baselineFlags || []).length > 0 && (
-        <section style={{ marginBottom: 16, fontSize: 12 }}>
-          <h2 style={{ fontSize: 15, marginBottom: 6 }}>Early-life baseline</h2>
-          {doc.baselineFlags.map((flag, index) => (
-            <div key={`${flag.adId}-${flag.metric}-${flag.scope}-${index}`} style={{ padding: '4px 0' }}>
-              {flag.name} {flag.metric} is {flag.ratio.toFixed(2)}× the {flag.scope} median ({num(flag.value)} vs {num(flag.baseline)}, {flag.samples} prior ads).
-            </div>
-          ))}
-        </section>
-      )}
-
-      <Research doc={doc} />
-      <RecoveryLab study={doc?.recoveryStudy} unavailable={doc?.studyUnavailable} />
-      <section style={{ marginTop: 16 }}>
-        <h2 style={{ fontSize: 15, marginBottom: 6 }}>Self-audit</h2>
-        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13, marginBottom: 8 }}>
-          {ACTIONS.map(action => {
-            const bucket = audit?.accuracy?.[action]?.d7;
-            return <div key={action}><Chip action={action} /> day 7 {bucket?.resolved ? `${Math.round(bucket.rate * 100)}% of ${bucket.resolved}` : 'no resolved calls'}</div>;
-          })}
-        </div>
-        <div style={{ color: 'var(--text-muted)', fontSize: 12 }}>A new call is stored when the version, rule or action changes. Day 1, day 3, and day 7 outcomes fill in after the fact.</div>
-      </section>
-
-      {!!audit?.study?.length && <details style={{ marginTop: 12 }}>
-        <summary>{audit?.version || 'v2.6'} learning lab | Day 7 outcomes</summary>
-        <p>Each row groups calls by action and rule. On goal uses {['v2.9-health','v3.0-hard-cap'].includes(audit?.version) ? '5D' : '3D'} Hyros CPL at the first available review after seven days. Missing reviews are excluded from observed counts.</p>
-        <table>
-          <thead><tr>{['Action / rule', 'Calls', 'Observed', 'On goal', 'Watch', 'Kill'].map(label =>
-            <th key={label} style={{ padding: 8 }}>{label}</th>)}</tr></thead>
-          <tbody>{audit.study.map(group => <tr key={group.key}>
-            <th>{group.key}</th>
-            {['calls', 'observed', 'onGoal', 'watches', 'kills'].map(k =>
-              <td key={k} style={{ textAlign: 'center' }}>{group[k]}</td>)}
-          </tr>)}</tbody>
-        </table>
-      </details>}
-
-      {/* Page footer, always last: unverified hypotheses about silent changes. Display only. */}
-      <MvaHypotheses />
-      </div>}
+      {tab === 'Learning Lab' && <Flashcards base={BASE} onSaved={load} />}
     </div>
   );
 }

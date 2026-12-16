@@ -181,6 +181,7 @@ export default function ReviewBoard({ rows, doc, audit, byState, hyros, changing
         {row.leadMismatch && <small>Lead mismatch</small>}
         {row.stateAdjusted && <small>State CPL changed {row.baseAction} to {row.action}</small>}
         {!partial && row.guidance && ['Watch','Cut 20%','Kill'].includes(row.action) && <small className="mh-room">{row.guidance.advice!==row.action && row.guidance.advice+' / '}{row.guidance.left<0 ? row.guidance.needed+' leads needed' : '$'+row.guidance.left.toFixed(2)+' left'}{row.guidance.urgent && ' / Review now'}</small>}
+        {!partial && row.preference && <small style={{color:"#93c5fd"}}>Your cards ? {row.preference.choice} ({row.preference.n}/{row.preference.total} similar sets)</small>}
         <DecisionWhy row={row} partial={partial}/>
       </td>
       <td>{stateOf(row)}</td>

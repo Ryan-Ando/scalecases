@@ -1,8 +1,6 @@
 import { nativeLeads, reportStatus } from './nativeLeads.js';
 import { health } from './health.js';
-import { research } from './dailyResearch.js';
 import { stateReviews } from './stateReview.js';
-import { advanceStudy, summarize } from './recoveryStudy.js';
 import { addReviewHistory } from './review.js';
 import path from 'path';
 import { applyAudit } from './audit.js';
@@ -14,7 +12,6 @@ import { attributionIndex, creditsForWindow } from './leads.js';
 import { assembleDashboard } from './metrics.js';
 import { adAccounts, createMetaClient, publicError, pullMeta, pullTotals, readToken, selectAccounts } from './metaRead.js';
 import { attachFbcc } from './fbcc.js';
-import { detectHypotheses } from './hypotheses.js';
 import { computeStateTotals } from './stateTotals.js';
 import { mvaRoot, pruneOlderThan, readJson, writeJson } from './store.js';
 import { addDays, allWindows, isoDatePT } from './time.js';
@@ -66,7 +63,7 @@ export function orderAccounts(accounts, dashboard) {
   });
 }
 
-export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hypothesesClient, accounts, hyAccounts, dir } = {}) {
+export async function runRefresh({ now = new Date(), metaClient, hyrosClient, accounts, hyAccounts, dir } = {}) {
   if (running) return { ok: false, reason: 'already running' };
   running = true;
   progress.startedAt = new Date().toISOString();
@@ -78,16 +75,6 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
   try {
     const config = loadConfig({ dir: root });
     const windows = allWindows(now);
-    const studyFile = path.join(root, 'recovery-study.json');
-    let previousStudy, study;
-    try {
-      previousStudy = readJson(studyFile, { episodes: [] });
-      study = summarize(previousStudy.episodes, now.getTime());
-    } catch (error) {
-      console.error('[mva] recovery history unavailable:', publicError(error.message));
-      previousStudy = null;
-      study = summarize([], now.getTime());
-    }
     const previousDash = readJson(path.join(root, 'dashboard.json'), null);
     const client = metaClient || createMetaClient({ token: readToken() });
     const metaAccounts = orderAccounts(accounts || selectAccounts(adAccounts(), config.metaAccounts), previousDash);
@@ -135,15 +122,6 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
     }
     writeJson(earlyPath, { series, history });
 
-    const budgetPath = path.join(root, 'budget-history.json');
-    const budgetHistory = readJson(budgetPath, []);
-    for (const campaign of meta.campaigns) {
-      if (campaign.dailyBudget == null) continue;
-      budgetHistory.push({ campaignId: campaign.id, at: now.toISOString(), dailyBudget: campaign.dailyBudget });
-    }
-    const recentBudgets = budgetHistory.filter(item => now.getTime() - new Date(item.at).getTime() < 8 * 24 * 3600 * 1000);
-    writeJson(budgetPath, recentBudgets);
-
     const snapPath = path.join(root, 'spend-snapshots.json');
     const snapshots = readJson(snapPath, []);
     const spendByAdset = {};
@@ -168,9 +146,9 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
       hyrosState = reportStatus(native, hyrosSummary(statuses, list), now.toISOString());
       const stateTotals = computeStateTotals({ native, totals, active: meta, leads: leadRows, windows, now, hyros: statuses });
       const dashboard = assembleDashboard({
-        reviews: stateReviews(stateTotals, hyrosState, config.goals), evidence: study.evidence, campaignTotals: stateTotals.campaigns,
+        reviews: stateReviews(stateTotals, hyrosState, config.goals), evidence: {}, campaignTotals: stateTotals.campaigns,
         native, config, owners, campaigns: meta.campaigns, adsets: meta.adsets, ads: meta.ads, leads: leadRows,
-        revenueByAd: {}, early: series, earlyHistory: history, budgetHistory: recentBudgets,
+        revenueByAd: {}, early: series, earlyHistory: history, budgetHistory: [],
         creatives, folderUrl: driveFolderUrl(drive.folderId), now, windows,
       });
       dashboard.unavailableAccounts = decision.notes;
@@ -198,20 +176,7 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
         else row.hyrosStatus = own === 'ready' && (!starReady || !hyrosState.listComplete) ? 'partial' : own;
       }
       addReviewHistory(dashboard, previousDash);
-      dashboard.recoveryStudy = study;
-      if (!previousStudy) dashboard.studyUnavailable = true;
-      if (final && previousStudy) {
-        try {
-          const updated = advanceStudy(previousStudy, {dashboard,meta,leads:leadRows,owners,now,
-            changes:hypotheses?.observedChanges, reliable:!!hypotheses && !hypotheses.lookupFailed?.length});
-          writeJson(studyFile, updated);
-          dashboard.recoveryStudy = summarize(updated.episodes, now.getTime());
-        } catch (error) {
-          console.error('[mva] recovery study skipped:', publicError(error.message));
-          dashboard.studyUnavailable = true;
-        }
-      }
-      const readyRows = dashboard.adsets.filter(row => row.hyrosStatus === 'ready');
+      const readyRows = dashboard.adsets.filter(row => row.hyrosStatus === 'ready' && !row.alreadyOff);
       if (final && readyRows.length) {
         const audit = applyAudit(readJson(path.join(root, 'audit.json'), { calls: [] }), readyRows, now);
         writeJson(path.join(root, 'audit.json'), audit);
@@ -219,11 +184,6 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
       if (final && hyrosState.complete && stateTotals.complete && !decision.notes.length) {
         try {
           dashboard.health=health(dashboard,previousDash,now);
-          const file=path.join(root,'daily-research.json');
-          const {history,report}=research(readJson(file,null),dashboard,readJson(path.join(root,'audit.json'),{}).calls || [],now);
-          writeJson(file,history);
-          dashboard.research=report;
-          console.log('[mva] health ready',JSON.stringify({states:dashboard.health.states.length,replay:Object.keys(report.replay).length,alerts:dashboard.adsets.filter(r=>r.guidance?.urgent).length}));
         } catch (err) {console.error('[mva] health skipped',publicError(err.message));}
       }
       if (final || !reports || !previousDash?.ready) writeJson(path.join(root, 'dashboard.json'), dashboard);
@@ -233,20 +193,6 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
     const pending = Object.fromEntries([...accountIds, UNCLASSIFIED].map(id => [id, { status: 'pending', calls: 0, pending: 0 }]));
     let dashboard = publish(knownLeads, pending, { ...(hyrosCache.list || {}), complete: false });
     console.log(`[mva] meta published: ${dashboard.adsets.length} ad sets; Hyros pending`);
-
-    // Hypotheses: log changes made in Meta since the last refresh that have no feedback note.
-    // Read-only over the dashboard, so it never changes a call; its own small Meta budget (status
-    // lookups for ids that left the active set) so it cannot starve the main pull. Never blocks.
-    let hypotheses = null;
-    try {
-      hypotheses = await detectHypotheses({
-        root, meta, previousDash, dashboard, now, goals: config.goals || {}, token: readToken(),
-        client: hypothesesClient || createMetaClient({ token: readToken(), callCap: 6, perAccountBudget: 2 }),
-      });
-      console.log(`[mva] hypotheses: ${hypotheses.initialized ? 'state initialized' : `${hypotheses.changes} changes, ${hypotheses.added} confirmed silent, ${hypotheses.pending} pending, ${hypotheses.reverted} reverted`}`);
-    } catch (error) {
-      console.error(`[mva] hypotheses skipped: ${publicError(error.message)}`);
-    }
 
     try {
       const hy = hyrosClient || createHyrosClient({ callCap: hyrosCfg.cycleCap });
@@ -278,7 +224,6 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
       ok: true, at: now.toISOString(), calls: { meta: client.calls ? client.calls() : meta.calls, hyros: hyrosCalls },
       adsets: dashboard.adsets.length, unavailable: decision.notes, hyrosError, error: null,
       hyros: hyrosState, attribution: dashboard.attribution,
-      hypotheses: hypotheses ? { added: hypotheses.added || 0, changes: hypotheses.changes || 0, initialized: Boolean(hypotheses.initialized) } : null,
     };
     writeJson(statusPath, status);
     progress.lastError = null;
@@ -287,7 +232,6 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, hy
       const label = row.hyrosStatus === 'ready' ? row.action : 'pending';
       counts[label] = (counts[label] || 0) + 1;
     }
-    console.log('[mva] state study', JSON.stringify({pending:dashboard.recoveryStudy?.pending, adjusted:dashboard.adsets.filter(r=>r.stateAdjusted).length, tiers:Object.values(dashboard.stateReviews || {}).map(r=>[r.state,r.tier])}));
     console.log(`[mva] recommendations ${dashboard.ruleVersion} ${JSON.stringify(counts)}`);
     console.log(`[mva] refresh finished: ${dashboard.adsets.length} ad sets${hyrosError ? `; Hyros partial: ${hyrosError}` : ''}`);
     return status;

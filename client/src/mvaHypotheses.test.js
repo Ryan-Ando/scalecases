@@ -37,15 +37,8 @@ test('api posts to approve / correct', async () => {
   assert.equal(JSON.parse(calls[1][2]).reason, 'moved budget to TX 3');
 });
 
-test('the Hypotheses footer is the last element of the Mva Ads Bot page and the open list is not collapsible', () => {
-  const dir = path.dirname(fileURLToPath(import.meta.url));
-  const page = fs.readFileSync(path.join(dir, 'MvaAdsBot.jsx'), 'utf8');
-  const view = page.slice(page.indexOf('export function MvaAdsBotView'));
-  const tail = view.slice(view.lastIndexOf('<MvaHypotheses />'));
-  assert.match(tail, /^<MvaHypotheses \/>\s*<\/div>}\s*<\/div>\s*\);\s*}/, 'nothing renders after the footer');
-  assert.ok(view.indexOf('Self-audit') < view.lastIndexOf('<MvaHypotheses />'));
-  assert.ok(view.indexOf('data-testid="refresh-totals"') < view.lastIndexOf('<MvaHypotheses />'));
-  const footer = fs.readFileSync(path.join(dir, 'MvaHypotheses.jsx'), 'utf8');
-  assert.ok(footer.includes('data-testid="hypotheses-open"'));
-  assert.ok(!/showOpen|openCollapsed/.test(footer), 'only the resolved library collapses');
+test('Learning Lab presents flashcards without silent-edit hypotheses', () => {
+  const page = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'MvaAdsBot.jsx'), 'utf8');
+  assert.match(page, /Learning Lab' && <Flashcards/);
+  assert.doesNotMatch(page, /MvaHypotheses/);
 });

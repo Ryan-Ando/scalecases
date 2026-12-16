@@ -1,3 +1,4 @@
+import {installCards, addPreferences} from '../mva/flashcards.js';
 import { trackingReport } from '../mva/trackingEvents.js';
 import { Router } from 'express';
 import path from 'path';
@@ -21,6 +22,7 @@ export function createMvaRouter({
   schedule = () => bound?.status() || null,
 } = {}) {
   const router = Router();
+  installCards(router,root,now);
   let lastManual = 0;
 
   router.get('/tracking-leads', async (req,res) => {
@@ -54,6 +56,9 @@ export function createMvaRouter({
   router.get('/dashboard', (_req, res) => {
     const doc = readJson(path.join(root(), 'dashboard.json'), null);
     res.set('Cache-Control', 'no-store');
+    if(doc) {
+      try { addPreferences(root(),doc); } catch { console.warn('[mva] flashcard preferences unavailable'); }
+    }
     res.json(doc || { ready: false });
   });
 
