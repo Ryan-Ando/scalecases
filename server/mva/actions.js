@@ -1,3 +1,4 @@
+import {limitFor,triggers} from './cap.js';
 import { isWebsiteLeadsOnly } from './fbcc.js';
 
 const RANK = { Kill: 0, 'Cut 20%': 1, Watch: 2, 'Scale hard': 3, Scale: 4, Keep: 5 };
@@ -15,7 +16,7 @@ export function actionRank(action) {
   return RANK[action] ?? 9;
 }
 
-export const RULE_VERSION = 'v3.0-hard-cap';
+export const RULE_VERSION = 'v3.1-auto-pause';
 
 export function evaluate(metrics, state, config) {
   const goal = config.goals[state] ?? 300;
@@ -33,14 +34,13 @@ export function evaluate(metrics, state, config) {
     killIds: action === 'Kill' ? ['levi-' + rule] : [],
   });
 
-  const cap = state === 'FL' ? 300 : 600;
-  // Compare total spend before rounding displayed CPL. Zero leads use a spend cap.
-  if (valid(d5) && Math.round(spend * 100) > cap * 100 * Math.max(1, leads)) {
-    const metric = leads ? 'CPL over the limit on $' + spend.toFixed(2) + ' spend and ' + leads + (leads === 1 ? ' lead' : ' leads')
-      : 'spend over the limit at $' + spend.toFixed(2) + ' with zero leads';
-    return result('Kill', 'hard-cap', '5D ' + metric + '. Hard limit $' + cap +
-      (state === 'FL' ? ' in Florida' : '') + '. No recovery or morning hold applies.');
-  }
+  const hits=triggers({d3,d5},state);
+  if(hits.length) return result('Kill','hard-cap',hits.map(h=>
+    h.days+'D '+(h.leads===0 ? 'zero leads on $'+h.spend.toFixed(2)+' spend, at or above $'+h.limit :
+      h.leads+' leads on $'+h.spend.toFixed(2)+' spend, CPL above $'+h.limit)).join('. ')+'. No recovery or morning hold applies.');
+  // Preserve the manual-only 5D one-lead recommendation.
+  if(valid(d5) && leads===1 && Math.round(spend*100)>limitFor(state)*100)
+    return result('Kill','hard-cap','5D CPL exceeds $'+limitFor(state)+' with one lead. Manual review only.');
   if (!valid(d5) || !valid(d3)) return result('Watch', 'data', 'Missing 5D or 3D metrics');
   const recentRisk = d3.hyrosLeads ? !meets(d3, goal) : d3.spend >= goal * 0.6;
   const afterLead = w => w.spend / (w.hyrosLeads + 1);

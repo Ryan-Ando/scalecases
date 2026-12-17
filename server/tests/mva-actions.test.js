@@ -64,7 +64,7 @@ test('one extra conversion in either window prevents Kill, including equality', 
   assert.equal(score(w(1400,3),w(900.01,2)).action,'Kill');
   assert.equal(score(w(903,2)).action,'Kill');
   assert.equal(score(w(700,2)).action,'Watch');
-  assert.equal(score(w(300,0)).action,'Watch');
+  assert.equal(score(w(300,0)).action,'Kill');
   assert.equal(score(w(300.01,0)).action,'Kill');
 });
 
@@ -73,7 +73,7 @@ test('state goals, zero-lead watch threshold and quality signals', () => {
     const call = (cost,n) => evaluate(metrics(cost,n,{ cpm:800, uniqueClicks:0 }),state,config);
     assert.equal(call(goal*0.6-1,0).action,'Keep');
     assert.equal(call(goal*0.6,0).action,'Watch');
-    assert.equal(call(goal-50,0).action,'Watch');
+    assert.equal(call(goal-50,0).action,goal-50>=270?'Kill':'Watch');
     assert.equal(call(goal,1).action,'Keep');
     assert.equal(call(goal+50,1).action,'Watch');
     assert.equal(call(2*goal,1).action,2*goal > (state==='FL'?300:600) ? 'Kill' : 'Watch');
@@ -82,16 +82,16 @@ test('state goals, zero-lead watch threshold and quality signals', () => {
   }
 });
 
-test('proven thresholds and morning guard still protect Kill candidates', () => {
+test('zero lead hard cap bypasses proven thresholds and morning guard', () => {
   const proven = { ageDays:7, d30:w(900,3) };
   const check = (cost,extra) => score(w(cost,0),w(cost,0),extra);
-  assert.equal(check(449,proven).action,'Watch');
+  assert.equal(check(449,proven).action,'Kill');
   assert.equal(check(450,proven).action,'Kill');
   assert.equal(check(400,{...proven,ageDays:6}).action,'Kill');
-  assert.equal(check(400,{hour:12,complete:w(300,0)}).rule,'5');
+  assert.equal(check(400,{hour:12,complete:w(300,0)}).rule,'hard-cap');
   assert.equal(check(400,{hour:12,complete:w(301,0)}).action,'Kill');
   assert.equal(check(400,{hour:13,complete:w(249,0)}).action,'Kill');
-  assert.match(check(400,{hour:12}).reason,/unchecked/);
+  assert.match(check(400,{hour:12}).reason,/zero leads/);
 });
 
 test('SOP findings do not change the action', () => {
@@ -101,7 +101,7 @@ test('SOP findings do not change the action', () => {
     spend3d: 160, leads3d: 0, kill3: true, kill14: false,
   }), {}, config);
   assert.equal(decision.action, 'Kill');
-  assert.equal(findings.find(item => item.id === 'SOP-1').sopSays, 'SOP says wait');
+  assert.equal(findings.some(item => item.id === 'SOP-1'), false);
   assert.equal(evaluate(metrics(260, 0), 'CA', config).action, 'Watch');
   assert.equal(sopFindings(row({
     action: 'Kill', killIds: ['state-zero-leads'], spend3d: 260, leads3d: 0, kill3: true, kill14: true,
@@ -244,14 +244,14 @@ test('morning reviews use prior PT dates and separate audit versions', () => {
     id: 'a', name: 'a', status: 'ACTIVE', metrics: { d3: { spend: 350 }, d5: { spend: 380 }, complete: { spend: 120 } },
   }] };
   const rows = assembleDashboard(data).adsets;
-  assert.equal(rows[0].rule, '5');
-  assert.equal(rows[0].action, 'Watch');
+  assert.equal(rows[0].rule, 'hard-cap');
+  assert.equal(rows[0].action, 'Kill');
   const audit = applyAudit({}, rows, now);
   assert.equal(audit.study[0].observed, 0);
   const next = assembleDashboard({ ...data, now: new Date('2026-12-11T21:00:00Z') }).adsets;
   assert.equal(next[0].action, 'Kill');
   const later = applyAudit(audit, next, new Date('2026-12-18T21:00:00Z'));
-  const watch = later.study.find(g => g.key === 'Watch / 5');
+  const watch = later.study.find(g => g.key === 'Kill / hard-cap');
   assert.equal(watch.observed, 1);
   assert.equal(watch.kills, 1);
   assert.equal(watch.onGoal, 0);
@@ -259,7 +259,7 @@ test('morning reviews use prior PT dates and separate audit versions', () => {
 
 test('5D learning lab excludes earlier calls and uses 5D for scaling outcomes', () => {
   const outcome = { cpl5d:250, cpl3d:410, action:'Watch' };
-  const current = { version:'v3.0-hard-cap', action:'Scale', inputs:{goal:300,rule:'7'}, outcomes:{d7:outcome} };
+  const current = { version:'v3.1-auto-pause', action:'Scale', inputs:{goal:300,rule:'7'}, outcomes:{d7:outcome} };
   const old = {...current, version:'v2.6-levi'};
   assert.equal(outcomeMatches(current,outcome),true);
   assert.equal(outcomeMatches(old,outcome),false);
@@ -276,7 +276,7 @@ test('every non-cap Kill remains above goal after one additional lead in each wi
         const d3 = w(goal*(n+1)+delta,n);
         const d5 = w(d3.spend+older,n+extra);
         const result = evaluate({d3,d5},'TEST',{goals:{TEST:goal}});
-        if (result.rule === 'hard-cap') { assert.ok(d5.spend > 600*Math.max(1,d5.hyrosLeads)); continue; }
+        if (result.rule === 'hard-cap') { assert.ok([d3,d5].some(w=>!w.hyrosLeads && w.spend>=270) || d5.spend > 600*Math.max(1,d5.hyrosLeads) || (d3.hyrosLeads>=2 && d3.spend>600*d3.hyrosLeads)); continue; }
         if (result.action !== 'Kill') continue;
         kills++;
         for (const window of [d3,d5]) assert.ok(window.spend/(window.hyrosLeads+1)>goal);
@@ -289,7 +289,7 @@ test('every non-cap Kill remains above goal after one additional lead in each wi
 test('5D hard cap takes precedence over protection, morning holds and high volume cuts', () => {
   for (const state of ['FL','TX','CA','WA','AZ']) {
     const cap = state === 'FL' ? 300 : 600;
-    for (const leads of [0,1,2,8]) {
+    for (const leads of [1,2,8]) {
       const decide = spend => evaluate({
         d5:{spend,hyrosLeads:leads}, d3:{spend:5,hyrosLeads:Math.min(1,leads)},
         ageDays:20, hour:8, complete:{spend:10,hyrosLeads:1}, d30:{spend:200,hyrosLeads:5}

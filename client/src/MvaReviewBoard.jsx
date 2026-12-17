@@ -107,7 +107,7 @@ function Detail(props) {
         <p><strong>5D CPL {dollars(row.windows.d5.cpl)}</strong> · {dollars(row.windows.d5.spend)} spent · {row.windows.d5.hyrosLeads} Hyros leads</p>
         <p>{row.reason}</p>
         {row.stateReview && <p>{row.state} · <StateSummary state={row.stateReview}/>. {row.stateAdjusted ? "Changed from " + row.baseAction + " because of state CPL." : "No change to this call."}</p>}
-        {row.version === 'v3.0-hard-cap' && !partial && <p>5D CPL with one more lead at current spend · {exact.format(row.windows.d5.spend / (row.windows.d5.hyrosLeads + 1))}</p>}
+        {row.version === 'v3.1-auto-pause' && !partial && <p>5D CPL with one more lead at current spend · {exact.format(row.windows.d5.spend / (row.windows.d5.hyrosLeads + 1))}</p>}
         <p>3D CPL {dollars(row.windows.d3.cpl)} · Goal {dollars(row.goal)} · {row.windows.d3.hyrosLeads} Hyros leads</p>
         {warning && <p>With one more 3D lead and no extra spend, CPL would be {exact.format(warning.nextCpl)} · {warning.recovers ? 'at or below goal' : 'still above goal'}.</p>}
         <p>{row.cbo ? 'Campaign' : 'Ad set'} budget · {budget ? dollars(budget) + ' daily' : row.lifetimeBudget ? dollars(row.lifetimeBudget) + ' lifetime' : 'Unavailable'}</p>
@@ -211,7 +211,7 @@ export default function ReviewBoard({ rows, doc, audit, byState, hyros, changing
         {action}<b>{counts[action]}</b></button>)}</div>
       <div className="mv-watch">
         <button aria-pressed={prefs.action === '3D watch'} onClick={() => update({ action:prefs.action === '3D watch' ? '' : '3D watch' })}>3D watch ({watchRows.length})</button>
-        <small>+1 shows 3D CPL with one more lead at current spend. Red means still above goal. {doc?.ruleVersion === 'v3.0-hard-cap' ? 'The 5D hard cap overrides recovery and morning holds.' : 'Waiting for the five-day scoring refresh.'}</small>
+        <small>+1 shows 3D CPL with one more lead at current spend. Red means still above goal. {doc?.ruleVersion === 'v3.1-auto-pause' ? '3D and 5D hard limits override recovery and morning holds.' : 'Waiting for the five-day scoring refresh.'}</small>
       </div>
       <small>{byState.source === 'all' ? 'Whole-account' : 'Live'} CPL by state · 3D vs 5D · {byState.complete && !hyros.partial ? 'Select a state to filter' : 'Partial totals'}</small>
       <StateStrip byState={byState} doc={doc} selected={prefs.state} select={s => chooseState(s === prefs.state ? '' : s)} />

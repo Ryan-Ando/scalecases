@@ -63,7 +63,7 @@ export function orderAccounts(accounts, dashboard) {
   });
 }
 
-export async function runRefresh({ now = new Date(), metaClient, hyrosClient, accounts, hyAccounts, dir } = {}) {
+export async function runRefresh({ now = new Date(), metaClient, hyrosClient, accounts, hyAccounts, dir, afterPublish } = {}) {
   if (running) return { ok: false, reason: 'already running' };
   running = true;
   progress.startedAt = new Date().toISOString();
@@ -219,6 +219,9 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
       console.error(`[mva] hyros partial: ${hyrosError}`);
     }
 
+    if (afterPublish && !hyrosError && dashboard.attribution?.mode==='native') {
+      await afterPublish(root,dashboard);
+    }
     pruneOlderThan(path.join(root, 'snapshots'), 8 * 24 * 3600 * 1000, now.getTime());
     const status = {
       ok: true, at: now.toISOString(), calls: { meta: client.calls ? client.calls() : meta.calls, hyros: hyrosCalls },

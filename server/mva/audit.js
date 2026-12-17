@@ -10,7 +10,7 @@ export function outcomeMatches(prediction, outcome) {
   }
   if (prediction.action.startsWith('Scale')) {
     if (prediction.inputs?.goal == null) return outcome.action.startsWith('Scale') || outcome.action === 'Keep';
-    const cpl = ['v2.7-5d','v2.8-state','v2.9-health',RULE_VERSION].includes(prediction.version) ? outcome.cpl5d : outcome.cpl3d;
+    const cpl = ['v2.7-5d','v2.8-state','v2.9-health','v3.0-hard-cap',RULE_VERSION].includes(prediction.version) ? outcome.cpl5d : outcome.cpl3d;
     return cpl != null && cpl <= prediction.inputs.goal;
   }
   if (prediction.action === 'Keep') return outcome.action === 'Keep' || outcome.action.startsWith('Scale');

@@ -10,7 +10,7 @@ const summary = (cpl,complete=true,n=10) => stateReviews({complete:true,states:[
   {state:'CA',d5:w(cpl*n,n)}, {state:'FL',d5:w(600,5)}
 ]}, {complete}, {CA:300,FL:150}).CA;
 const high = summary(375);
-function decide(review, amount=270, extra={}, shared, sample) {
+function decide(review, amount=260, extra={}, shared, sample) {
   const inputs = {d3:w(amount,0),d5:w(amount,0),hour:15,...extra};
   const base = evaluate(inputs,'CA',{goals:{CA:300}});
   const key = recoveryKey(base,inputs,review);
@@ -27,8 +27,8 @@ test('state thresholds require complete data and sufficient leads', () => {
 });
 
 test('state gap controls earlier cuts without applying an entire account goal', () => {
-  assert.equal(decide(summary(330),299).action,'Watch');
-  assert.equal(decide(summary(330),300).action,'Cut 20%');
+  assert.equal(decide(summary(330),269).action,'Watch');
+  assert.equal(decide(summary(330),270).action,'Kill');
   assert.equal(decide(high,239).action,'Watch');
   const decision = decide(high,240);
   assert.equal(decision.action,'Cut 20%');
@@ -37,12 +37,12 @@ test('state gap controls earlier cuts without applying an entire account goal', 
   assert.equal(decision.stateAdjusted,true);
   assert.match(decision.reason,/25.0%/);
   assert.equal(decide(high,301).action,'Kill');
-  assert.equal(decide(high,270,{ageDays:8,d30:w(800,3)}).action,'Watch');
-  assert.equal(decide(high,270,{hour:10,complete:w(150,0)}).action,'Watch');
-  assert.equal(decide(high,270,{d5:w(290,1),d3:w(290,1)}).action,'Keep');
-  assert.equal(decide(high,270,{},{d5:w(900,3)}).action,'Watch');
-  assert.equal(decide(high,270,{},{d5:w(1050,3)}).action,'Cut 20%');
-  assert.equal(decide(high,270,{d5:w(330,1),d3:w(330,1)}).action,'Cut 20%');
+  assert.equal(decide(high,260,{ageDays:8,d30:w(800,3)}).action,'Watch');
+  assert.equal(decide(high,260,{hour:10,complete:w(150,0)}).action,'Watch');
+  assert.equal(decide(high,260,{d5:w(290,1),d3:w(290,1)}).action,'Keep');
+  assert.equal(decide(high,260,{},{d5:w(900,3)}).action,'Watch');
+  assert.equal(decide(high,260,{},{d5:w(1050,3)}).action,'Cut 20%');
+  assert.equal(decide(high,260,{d5:w(330,1),d3:w(330,1)}).action,'Cut 20%');
   assert.equal(decide(summary(330),270,{d5:w(330,1),d3:w(330,1)}).action,'Watch');
 });
 
@@ -53,14 +53,14 @@ test('only sufficient independent low-recovery evidence unlocks an early Kill', 
   const observations = Array.from({length:30},(_,i)=>episode(i));
   const evidence = rows => Object.values(summarize(rows,start+h).evidence)[0];
   const sample = evidence(observations);
-  assert.equal(decide(high,300,{},null,sample).rule,'state-low-recovery');
-  assert.equal(decide(high,300,{hour:9,complete:w(500,0)},null,sample).action,'Cut 20%');
-  assert.equal(decide(high,300,{ageDays:9,d30:w(900,4)},null,sample).action,'Watch');
+  assert.equal(decide(high,400,{d3:w(400,1),d5:w(400,1)},null,sample).rule,'state-low-recovery');
+  assert.equal(decide(high,400,{d3:w(400,1),d5:w(400,1),hour:9,complete:w(500,0)},null,sample).action,'Cut 20%');
+  assert.equal(decide(high,400,{d3:w(400,1),d5:w(400,1),ageDays:9,d30:w(900,4)},null,sample).action,'Watch');
   assert.equal(evidence([...observations,...observations]).n,30);
-  assert.equal(decide(high,300,{},null,evidence(observations.slice(1))).action,'Cut 20%');
+  assert.equal(decide(high,400,{d3:w(400,1),d5:w(400,1)},null,evidence(observations.slice(1))).action,'Cut 20%');
   const stopped = Array.from({length:10},(_,i)=>episode(50+i,'paused'));
-  assert.equal(decide(high,300,{},null,evidence([...observations,...stopped])).action,'Cut 20%');
-  assert.equal(decide(high,300,{},null,evidence(observations.map(e=>({...e,recovered:true})))).action,'Cut 20%');
+  assert.equal(decide(high,400,{d3:w(400,1),d5:w(400,1)},null,evidence([...observations,...stopped])).action,'Cut 20%');
+  assert.equal(decide(high,400,{d3:w(400,1),d5:w(400,1)},null,evidence(observations.map(e=>({...e,recovered:true})))).action,'Cut 20%');
   assert.deepEqual(summarize(observations,start+91*24*h).evidence,{});
 });
 

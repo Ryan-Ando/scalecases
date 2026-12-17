@@ -1,3 +1,4 @@
+import {pauseOverLimit,recentPauses} from './autoPause.js';
 import {installCards, addPreferences} from '../mva/flashcards.js';
 import { trackingReport } from '../mva/trackingEvents.js';
 import { Router } from 'express';
@@ -13,7 +14,7 @@ let bound = null;
 
 // Dependencies are injectable so tests can drive the guards without Meta or Hyros.
 export function createMvaRouter({
-  run = () => runRefresh(),
+  run = () => runRefresh({afterPublish:pauseOverLimit}),
   isRunning = refreshRunning,
   progress = refreshProgress,
   now = () => Date.now(),
@@ -57,6 +58,9 @@ export function createMvaRouter({
     const doc = readJson(path.join(root(), 'dashboard.json'), null);
     res.set('Cache-Control', 'no-store');
     if(doc) {
+      doc.autoPauses=recentPauses(root(),now());
+      const paused=new Set(doc.autoPauses.filter(e=>e.status==='confirmed' && e.snapshot===doc.generatedAt).map(e=>e.id));
+      for(const row of doc.adsets||[]) if(paused.has(row.id)) row.alreadyOff=true;
       try { addPreferences(root(),doc); } catch { console.warn('[mva] flashcard preferences unavailable'); }
     }
     res.json(doc || { ready: false });
@@ -112,7 +116,7 @@ export function createMvaRouter({
 
 export function startMvaSchedule() {
   try {
-    bound = start({ run: () => runRefresh(), gate: facebookQuiet });
+    bound = start({ run: () => runRefresh({afterPublish:pauseOverLimit}), gate: facebookQuiet });
   } catch (error) {
     console.error('[mva] scheduler failed to start', error.message);
   }

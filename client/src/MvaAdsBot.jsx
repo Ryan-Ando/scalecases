@@ -1,3 +1,4 @@
+import PauseNotice from './MvaPauseNotice.jsx';
 import Health from './MvaHealth.jsx';
 import DecisionWhy from './MvaDecisionWhy.jsx';
 import ReviewBoard from './MvaReviewBoard.jsx';
@@ -487,7 +488,7 @@ export function MvaAdsBotView() {
 
   const adsets = useMemo(() => doc?.adsets || [], [doc]);
   const visible = useMemo(() => {
-    const rows = adsets;
+    const rows = adsets.filter(row=>!row.alreadyOff);
     const value = (row) => {
       if (sort.key === 'action') return RANK[row.action] ?? 9;
       if (sort.key === 'name') return row.name || '';
@@ -531,8 +532,8 @@ export function MvaAdsBotView() {
         <div style={{ flex: '1 1 180px', minWidth: 0 }}>
           <h1 style={{ fontSize: 20, marginBottom: 4 }}>MVA Ads Bot</h1>
           <small>{status?.schedule?.enabled === false ? 'Scheduler off' : 'Next review ' + nextReview(now)}</small>
-          <details><summary>Read only · {doc?.ruleVersion || 'Legacy snapshot'} · Hyros leads only</summary>
-            <p>{doc?.ruleVersion === 'v3.0-hard-cap' ? '5D CPL above $600 ($300 in Florida) always triggers Kill. With zero leads the same limit applies to spend. Below the cap, 3D performance, recovery and morning checks still apply.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
+          <details><summary>Auto-pause enabled · {doc?.ruleVersion || 'Legacy snapshot'} · Hyros leads only</summary>
+            <p>{doc?.ruleVersion === 'v3.1-auto-pause' ? 'Either 3D or 5D can trigger a pause. Zero leads at $270 spend ($125 in Florida), or 2+ leads above $600 CPL ($300 in Florida). One lead alone is manual review only.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
             <p>State CPL uses all campaigns across accounts and state-attributed Hyros leads. Earlier cuts require complete 5D totals and at least five state leads.</p>
             <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div></details>
         </div>
@@ -560,6 +561,7 @@ export function MvaAdsBotView() {
           )}
         </div>
       </div>
+      <PauseNotice events={doc?.autoPauses}/>
       {loaded && <FreshnessBanner status={status} dashboard={doc} now={now} />}
       {error && <div style={{ color: '#fb9292', marginBottom: 12 }}>{error}</div>}
       {doc && doc.ready === false && <div style={{ color: 'var(--text-muted)', marginBottom: 12 }}>No snapshot yet. The scheduler publishes the first one between 7:00 and 23:00 Pacific.</div>}
