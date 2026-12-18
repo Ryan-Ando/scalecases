@@ -1,3 +1,4 @@
+import './adsTracking.css';
 import {recentWins,daysBefore} from './recentWins.js';
 import {pacificDay,historyStart,joinTracking} from './trackingLeads.js';
 import {rankCreatives,replayPotential,mergeAdStructure,hasRankingData} from './creativePotential.js';
@@ -1100,7 +1101,7 @@ export default function AdsTracking() {
        : !native ? 'Showing Meta results and spend.' : (report?.error || (report?.counts && sourceAds ? 'No matching Hyros IDs.' : report?.progress ? 'Loading journeys '+report.progress.done+' / '+report.progress.total+'.' : 'Loading Hyros and Meta reports.'))+' Showing Meta results until matched.'}
     </span>
     {native && report?.error && <button className="btn btn--sm" onClick={()=>setGridRefresh(v=>v+1)}>Retry</button>}
-    {native && <small>Each qualifying state stage counts once for the last ad clicked before it. Repeat submissions count when Hyros records separate stages. Later clicks keep earlier credits intact.</small>}
+    {native && <details><summary>Attribution</summary><small>Each qualifying state stage counts once for the last ad clicked before it. Repeat submissions count when Hyros records separate stages. Later clicks keep earlier credits intact.</small></details>}
   </div>;
 
   // ── Load from IndexedDB ─────────────────────────────────────────────────────
@@ -2184,49 +2185,21 @@ export default function AdsTracking() {
   }, [mode, nativeReady, activeAds, adNames, states, leadsMap, spendGrid, caseGrid, rangeStart, rangeEnd, chartPeriod]);
 
   // ── Render ──────────────────────────────────────────────────────────────────
-  if (mobile) return (
-    <MobileTracking stateCountControl={<>{sourceControl}{stateCountControl}{winControl}{opportunityTools}</>}
-      potential={potential} openScore={setExplanation} rankFirst={sortKey==='potential'} releaseSort={()=>setSortKey('date')} winLabel={winsOnly?winLabel:null} discover={!!(opportunity||target||winsOnly)} adNames={visibleAdNames} grid={grid} states={states} stateLabel={accountLabel}
-      createdOf={name => firstCreated[memberToCanonical[name] || name]}
-      leadsSince={rangeAds ? `${rangeStart} to ${rangeEnd}` : leadCutoffEnabled ? leadCutoffDate : 'all time'}
-      lastSync={lastSync ? timeAgo(lastSync) : null} syncing={syncing} onSync={() => sync(false)} loading={leadCutoffLoading} />
-  );
-
-  return (
-    <div style={{ padding: '0 24px', boxSizing: 'border-box' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 24 }}>
-        <div>
-          <div className="tab-title">Ads Tracking</div>
-          <div className="tab-desc">Leads and Meta spend by creative and state</div>
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              Last synced: {lastSync ? timeAgo(lastSync) : 'never'}
-            </span>
-            {launchQueue.length > 0 && (
-              <button
-                className="btn btn--sm"
-                style={{ borderColor: 'var(--green)', color: 'var(--green-dark)' }}
-                onClick={openLauncher}
-                title={`Open the Relaunch tab with these ads: ${launchQueue.join(', ')}`}
-              >
-                🚀 Open launcher ({launchQueue.length})
-              </button>
-            )}
-            <button
-              className="btn btn--sm btn--primary"
-              onClick={() => sync(false)}
-              disabled={syncing}
-              title="Loads from the server's cache (kept fresh by the bot). For a guaranteed-fresh pull, text 'refresh' to the Telegram bot first — it uses the backup app's API quota."
-            >
-              {syncing ? 'Syncing…' : 'Sync Now'}
-            </button>
-            <button className="btn btn--sm" onClick={resetData} disabled={syncing} title="Clear all stored data and re-sync">
-              Reset
-            </button>
-          </div>
+  const [view,setView] = useState('States');
+  const [panel,setPanel] = useState('');
+  const [wide,setWide] = useState(()=>localStorage.getItem('trackingColumns')==='all');
+  const showScore = wide || sortKey==='potential' || panel==='Potential' || !!(target || opportunity);
+  const sorts = {date:'Created',lastUsed:'Last used',name:'Ad name',potential:'Potential',spend:'Spend',cpl:'CPL',cpc:'Cost per case',total:'Leads',totalCases:'Cases'};
+  const toggle = name => <button className="btn btn--sm" aria-expanded={panel===name}
+    onClick={()=>setPanel(panel===name?'':name)}>{name} {panel===name?'−':'+'}</button>;
+  const filters = [
+    !winsOnly && cutoffEnabled && 'Created since '+cutoffDate,
+    leadCutoffEnabled && 'Leads since '+leadCutoffDate,
+    hideCityAds && 'City ads hidden', target && 'Test in '+target, opportunity
+  ].filter(Boolean);
+  const dataTools = <div className="at-tools">
+    {sourceControl}
+    <div className="at-line">
           {/* Ad structure status row */}
           {(() => {
             const statuses = structureSync.accountStatus;
@@ -2270,6 +2243,81 @@ export default function AdsTracking() {
               </div>
             );
           })()}
+        {loadingCases && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Loading cases…</span>}
+        {casesError && <span style={{ fontSize: 11, color: '#fb9292' }}>{casesError}</span>}
+        {importing && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Importing monthly cases…</span>}
+        {!importing && importResult && (
+          <span style={{ fontSize: 11, color: 'var(--green-dark)' }}>
+            Imported: +{importResult.added} new · {importResult.skipped} already present
+          </span>
+        )}
+        {importError && (
+          <span style={{ fontSize: 11, color: '#fb9292' }} title={importError}>
+            Import failed — {importError.slice(0, 60)}
+          </span>
+        )}
+        <button
+          className="btn btn--sm"
+          onClick={importMonth}
+          disabled={importing}
+          title="Import current month's cases into the master sheet"
+        >
+          {importing ? 'Importing…' : 'Import Month'}
+        </button>
+            <button className="btn btn--sm" onClick={resetData} disabled={syncing} title="Clear all stored data and re-sync">
+              Reset
+            </button>
+    </div>
+  </div>;
+  if (mobile) return (
+    <MobileTracking stateCountControl={<div className="at-mobile">
+      {stateCountControl}{winControl}
+      <details><summary>Potential {target} {opportunity}</summary>{opportunityTools}</details>
+      <details><summary>Lead source · {nativeReady?'Hyros':'Meta'} {native&&!nativeReady?'(fallback)':''}</summary>{sourceControl}</details>
+    </div>}
+      potential={potential} openScore={setExplanation} rankFirst={sortKey==='potential'} releaseSort={()=>setSortKey('date')} winLabel={winsOnly?winLabel:null} discover={!!(opportunity||target||winsOnly)} adNames={visibleAdNames} grid={grid} states={states} stateLabel={accountLabel}
+      createdOf={name => firstCreated[memberToCanonical[name] || name]}
+      leadsSince={rangeAds ? `${rangeStart} to ${rangeEnd}` : leadCutoffEnabled ? leadCutoffDate : 'all time'}
+      lastSync={lastSync ? timeAgo(lastSync) : null} syncing={syncing} onSync={() => sync(false)} loading={leadCutoffLoading} />
+  );
+
+  return (
+    <div className="at-page">
+      <div className="at-line at-head">
+        <div className="tab-title">Ads Tracking</div>
+        <nav aria-label="Tracking views">
+          {['States','Trends','CPL comparison','Creative library'].map(v=>
+            <button key={v} aria-pressed={view===v} onClick={()=>{setView(v);setPanel('');}}>{v}</button>)}
+        </nav>
+        <div className="at-line at-right">
+            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+              Last synced: {lastSync ? timeAgo(lastSync) : 'never'}
+            </span>
+            {launchQueue.length > 0 && (
+              <button
+                className="btn btn--sm"
+                style={{ borderColor: 'var(--green)', color: 'var(--green-dark)' }}
+                onClick={openLauncher}
+                title={`Open the Relaunch tab with these ads: ${launchQueue.join(', ')}`}
+              >
+                Open launcher ({launchQueue.length})
+              </button>
+            )}
+            <button
+              className="btn btn--sm btn--primary"
+              onClick={() => sync(false)}
+              disabled={syncing}
+              title="Loads from the server's cache (kept fresh by the bot). For a guaranteed-fresh pull, text 'refresh' to the Telegram bot first — it uses the backup app's API quota."
+            >
+              {syncing ? 'Syncing…' : 'Sync Now'}
+            </button>
+
+          {toggle('Data')}
+        </div>
+      </div>
+      <div hidden={panel!=='Data'}>{dataTools}</div>
+      {panel!=='Data' && (structureSync.error || importError || casesError || Object.values(structureSync.accountStatus).some(x=>x!=='ok')) &&
+        <button className="btn btn--sm" onClick={()=>setPanel('Data')}>Check data sync</button>}
           {syncing && syncNote && (
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{syncNote}</span>
           )}
@@ -2281,9 +2329,6 @@ export default function AdsTracking() {
               Sync failed — {syncError}
             </span>
           )}
-        </div>
-      </div>
-
       {(loadingRange || leadCutoffLoading) && (
         <div role="status" style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12 }}>
           Refreshing leads for the selected dates...
@@ -2294,21 +2339,14 @@ export default function AdsTracking() {
           {rangeError || leadCutoffError}
         </div>
       )}
-
-      {sourceControl}
+      <div hidden={view!=='Creative library'}>
       <CreativeLibrary ads={allAds} merges={allMergeGroups} deleted={deletedAds} />
-
-      {/* Charts */}
-      <div style={{ marginBottom: 32 }}>
-        <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-          <div style={{ display: 'flex', gap: 6 }}>
-            {CHART_METRICS.map(m => (
-              <button key={m.key} className={`btn btn--sm${chartMetric === m.key ? ' btn--primary' : ''}`} onClick={() => setChartMetric(m.key)}>
-                {m.label}
-              </button>
-            ))}
-          </div>
-          <div style={{ display: 'flex', gap: 4, marginLeft: 'auto', alignItems: 'center', flexWrap: 'wrap' }}>
+      </div>
+      {view!=='Creative library' && <div className="at-line at-range">
+        <button className="at-source" onClick={()=>setPanel('Data')} title="Change lead source">
+          {nativeReady?'Hyros submissions':native?'Meta fallback':'Meta results'} · Meta spend
+        </button>
+        {native && (!nativeReady || report.stale) && <span role="status">{report?.error || (report?.stale?'Cached data':'Waiting for Hyros matches')}</span>}
             {CHART_PERIODS.map(p => (
               <button key={p.key} className={`btn btn--sm${chartPeriod === p.key ? ' btn--primary' : ''}`} onClick={() => {
                 const today = pacificDay();
@@ -2331,6 +2369,17 @@ export default function AdsTracking() {
               end={rangeEnd}
               onChange={(s, e) => { setRangeStart(s); setRangeEnd(e); setChartPeriod(''); }}
             />
+      </div>}
+      {view==='Trends' && <>
+      {/* Charts */}
+      <div style={{ marginBottom: 32 }}>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {CHART_METRICS.map(m => (
+              <button key={m.key} className={`btn btn--sm${chartMetric === m.key ? ' btn--primary' : ''}`} onClick={() => setChartMetric(m.key)}>
+                {m.label}
+              </button>
+            ))}
           </div>
         </div>
         <div style={{ background: 'var(--surface)', borderRadius: 12, border: '1px solid var(--border)', padding: '20px 8px 8px' }}>
@@ -2351,12 +2400,13 @@ export default function AdsTracking() {
           )}
         </div>
       </div>
-
-      {/* Keyword filter bar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+      </>}
+      <div hidden={view!=='States'}>
+      <section className="at-filters">
+        <div className="at-line">
         <div style={{ display: 'flex', alignItems: 'center', gap: 0, border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden', background: 'var(--bg)' }}>
           <input
-            type="text"
+            aria-label="Filter ads by keyword" type="text"
             value={filterInput}
             onChange={e => setFilterInput(e.target.value)}
             onKeyDown={e => {
@@ -2370,11 +2420,26 @@ export default function AdsTracking() {
                 setFilterTags(t => t.slice(0, -1));
               }
             }}
-            placeholder="Filter ads by keyword…"
+            placeholder="Keyword + Enter"
             style={{ fontSize: 12, padding: '5px 10px', border: 'none', background: 'transparent', color: 'var(--text)', outline: 'none', minWidth: 180 }}
           />
         </div>
         {stateCountControl}{winControl}
+          {toggle('Filters')}{toggle('Potential')}
+          <div className="at-line at-right">
+            <label>Sort <select value={sortKey} onChange={e=>handleSort(e.target.value)}>
+              {!sorts[sortKey] && <option value={sortKey}>{sortKey}</option>}
+              {Object.entries(sorts).map(([key,label])=><option key={key} value={key}>{label}</option>)}
+            </select></label>
+            <button className="btn btn--sm" aria-label="Reverse sort" onClick={()=>setSortDir(d=>d==='asc'?'desc':'asc')} disabled={/^(unused|reuse):/.test(sortKey)}>{sortDir==='asc'?'↑':'↓'}</button>
+            <button className="btn btn--sm" aria-pressed={wide} onClick={()=>{localStorage.setItem('trackingColumns',wide?'states':'all');setWide(!wide);}}>{wide?'State focus':'All columns'}</button>
+        <button
+          className={`btn btn--sm${selecting ? ' btn--primary' : ''}`}
+          onClick={() => { setSelecting(s => !s); setSelectedRows(new Set()); }}
+        >
+          {selecting ? 'Cancel Select' : 'Select Rows'}
+        </button>
+          </div>
         {filterTags.length > 0 && (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
@@ -2398,15 +2463,7 @@ export default function AdsTracking() {
           </>
         )}
       </div>
-
-      {opportunityTools}
-      {/* Grid stats */}
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          {(winsOnly || target || opportunity || stateCountFilter || filterTags.length > 0 || hideCityAds) ? `${visibleAdNames.length} of ${adNames.length} ads` : `${adNames.length} unique ads`}
-          {deletedAds.size > 0 && ` · ${deletedAds.size} hidden`}
-          {(rangeStart && rangeEnd) && ` · ${rangeStart} – ${rangeEnd}`}
-        </span>
+        <div hidden={panel!=='Filters'}><div className="at-line at-tools">
         {/* Ad name cutoff — controls which ads appear in the grid */}
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-muted)', userSelect: 'none' }} title="Hide ads whose earliest creation date is before this date">
           <input
@@ -2461,27 +2518,16 @@ export default function AdsTracking() {
           />
           Hide city ads
         </label>
-        {loadingCases && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Loading cases…</span>}
-        {casesError && <span style={{ fontSize: 11, color: '#fb9292' }}>{casesError}</span>}
-        {importing && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Importing monthly cases…</span>}
-        {!importing && importResult && (
-          <span style={{ fontSize: 11, color: 'var(--green-dark)' }}>
-            Imported: +{importResult.added} new · {importResult.skipped} already present
-          </span>
-        )}
-        {importError && (
-          <span style={{ fontSize: 11, color: '#fb9292' }} title={importError}>
-            Import failed — {importError.slice(0, 60)}
-          </span>
-        )}
-        <button
-          className="btn btn--sm"
-          onClick={importMonth}
-          disabled={importing}
-          title="Import current month's cases into the master sheet"
-        >
-          {importing ? 'Importing…' : 'Import Month'}
-        </button>
+        </div></div>
+        <div hidden={panel!=='Potential'} className="at-tools">{opportunityTools}</div>
+        {panel!=='Filters' && filters.length>0 && <button className="at-summary" onClick={()=>setPanel(target||opportunity?'Potential':'Filters')}>{filters.join('   ·   ')}</button>}
+      </section>
+      <div className="at-line at-stats">
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          {(winsOnly || target || opportunity || stateCountFilter || filterTags.length > 0 || hideCityAds) ? `${visibleAdNames.length} of ${adNames.length} ads` : `${adNames.length} unique ads`}
+          {deletedAds.size > 0 && ` · ${deletedAds.size} hidden`}
+          {(rangeStart && rangeEnd) && ` · ${rangeStart} – ${rangeEnd}`}
+        </span>
         {sortKey.startsWith('reuse:') && (
           <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-muted)' }}>
             Dormant for
@@ -2498,13 +2544,8 @@ export default function AdsTracking() {
             </select>
           </label>
         )}
-        <button
-          className={`btn btn--sm${selecting ? ' btn--primary' : ''}`}
-          style={{ marginLeft: 'auto' }}
-          onClick={() => { setSelecting(s => !s); setSelectedRows(new Set()); }}
-        >
-          {selecting ? 'Cancel Select' : 'Select Rows'}
-        </button>
+        <span> {orderedStates.length} states</span>
+        <span className="at-right"><b>Leads</b> | <em>Cases</em> &nbsp; · &nbsp; Click a state for options</span>
       </div>
 
       {adNames.length>0 && !visibleAdNames.length && <p>No creatives match these filters. Try another state or clear a filter.</p>}
@@ -2517,20 +2558,28 @@ export default function AdsTracking() {
           </div>
         </div>
       ) : (
-        <div className="tracking-grid-wrap">
+        <div className="tracking-grid-wrap" tabIndex={0} role="region" aria-label="Ad performance by state">
           <table className="tracking-grid" style={{ tableLayout: 'fixed' }}>
             <colgroup>
               {selecting && <col style={{ width: 32 }} />}
               <col style={{ width: colWidths.adName ?? 240 }} />
+              {showScore && <>
               <col style={{ width: 136 }} />
+              </>}
+              {wide && <>
               <col style={{ width: colWidths.date  ?? 90 }} />
               <col style={{ width: colWidths.lastUsed ?? 90 }} />
               <col style={{ width: colWidths.spend ?? 80 }} />
+              </>}
               <col style={{ width: colWidths.cpl   ?? 70 }} />
+              {wide && <>
               <col style={{ width: colWidths.cpc   ?? 70 }} />
+              </>}
               <col style={{ width: colWidths.total      ?? 65 }} />
+              {wide && <>
               <col style={{ width: colWidths.totalCases ?? 65 }} />
-              {orderedStates.map(st => <col key={st} style={{ width: colWidths[st] ?? 75 }} />)}
+              </>}
+              {orderedStates.map(st => <col key={st} style={{ width: colWidths[st] ?? 62 }} />)}
             </colgroup>
             <thead>
               <tr>
@@ -2539,9 +2588,12 @@ export default function AdsTracking() {
                   Ad Name {sortKey === 'name' && <SortArrow dir={sortDir} />}
                   <div className="col-resize-handle" onMouseDown={e => startColResize('adName', 240, e)} />
                 </th>
+              {showScore && <>
                 <th className="tracking-th-state tracking-th-sortable" aria-sort={sortKey==='potential'?(sortDir==='desc'?'descending':'ascending'):'none'}>
                   <button type="button" style={{background:'none',border:0,color:'inherit',cursor:'pointer',font:'inherit'}} onClick={()=>handleSort('potential')}>Potential {sortKey==='potential' && <SortArrow dir={sortDir} />}</button>
                 </th>
+              </>}
+              {wide && <>
                 <th className="tracking-th-state tracking-th-sortable" onClick={() => handleSort('date')}>
                   Date Created {sortKey === 'date' && <SortArrow dir={sortDir} />}
                   <div className="col-resize-handle" onMouseDown={e => startColResize('date', 90, e)} />
@@ -2558,22 +2610,27 @@ export default function AdsTracking() {
                   Spend {sortKey === 'spend' && <SortArrow dir={sortDir} />}
                   <div className="col-resize-handle" onMouseDown={e => startColResize('spend', 80, e)} />
                 </th>
+              </>}
                 <th className="tracking-th-state tracking-th-sortable" onClick={() => handleSort('cpl')} style={{ color: '#82d9a2' }}>
                   CPL {sortKey === 'cpl' && <SortArrow dir={sortDir} />}
                   <div className="col-resize-handle" onMouseDown={e => startColResize('cpl', 70, e)} />
                 </th>
+              {wide && <>
                 <th className="tracking-th-state tracking-th-sortable" onClick={() => handleSort('cpc')} style={{ color: '#3b82f6' }}>
                   CPC {sortKey === 'cpc' && <SortArrow dir={sortDir} />}
                   <div className="col-resize-handle" onMouseDown={e => startColResize('cpc', 70, e)} />
                 </th>
+              </>}
                 <th className="tracking-th-state tracking-th-sortable" onClick={() => handleSort('total')}>
-                  Total {sortKey === 'total' && <SortArrow dir={sortDir} />}
+                  Leads {sortKey === 'total' && <SortArrow dir={sortDir} />}
                   <div className="col-resize-handle" onMouseDown={e => startColResize('total', 65, e)} />
                 </th>
+              {wide && <>
                 <th className="tracking-th-state tracking-th-sortable" onClick={() => handleSort('totalCases')} style={{ color: '#3b82f6' }}>
                   Cases {sortKey === 'totalCases' && <SortArrow dir={sortDir} />}
                   <div className="col-resize-handle" onMouseDown={e => startColResize('totalCases', 65, e)} />
                 </th>
+              </>}
                 {orderedStates.map((state, i) => {
                   const colSpend = visibleAdNames.reduce((s, a) => s + (spendGrid[a]?.[state] || 0), 0);
                   const colLeads = visibleAdNames.reduce((s, a) => s + (grid[a]?.[state]      || 0), 0);
@@ -2588,7 +2645,22 @@ export default function AdsTracking() {
                     onDrop={() => onColDrop(i)}
                     onDragEnd={() => { dragColRef.current = null; setDragOverCol(null); }}
                   >
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+                    <button className="at-state" aria-pressed={sortKey===state || sortKey.endsWith(':'+state)} popoverTarget={'at-'+state}
+                      title={accountLabel(state)+' · Sort and view totals'}
+                      aria-label={state+' options'}
+                      onClick={e=>{
+                        const rect=e.currentTarget.getBoundingClientRect();
+                        const menu=document.getElementById('at-'+state);
+                        menu.style.left=Math.max(6,Math.min(rect.left,window.innerWidth-195))+'px';
+                        menu.style.top=Math.max(6,Math.min(rect.bottom,window.innerHeight-325))+'px';
+                      }}>
+                      {state} {sortKey===state?<SortArrow dir={sortDir}/>:sortKey.endsWith(':'+state)?'•':'⌄'}
+                      {accountLabel(state)!==state && <small>{accountLabel(state)}</small>}
+                      <small>{colLeads || colCases ? colLeads+' | '+colCases : '—'}</small>
+                    </button>
+                    <div popover="auto" className="at-menu" id={'at-'+state} draggable={false}
+                      onDragStart={e=>{e.preventDefault();e.stopPropagation();}}
+                      onClick={e=>{if(e.target.closest('.tracking-sort-btn'))e.currentTarget.hidePopover();}}>
                       {editingState === state ? (
                         <form style={{ margin: 0 }} onSubmit={e => { e.preventDefault(); saveAccountName(state, editValue); }}>
                           <input
@@ -2609,27 +2681,26 @@ export default function AdsTracking() {
                           {accountLabel(state)}
                         </button>
                       )}
-                      <span className="tracking-state-key">{state}</span>
                       <button
                         className={`tracking-sort-btn${sortKey === state ? ' tracking-sort-btn--active' : ''}`}
-                        onClick={e => { e.stopPropagation(); handleSort(state); }}
+                        onClick={e => { handleSort(state); }}
                         title="Sort by this column"
                       >
-                        Sort {sortKey === state && <SortArrow dir={sortDir} />}
+                        Sort by leads {sortKey === state && <SortArrow dir={sortDir} />}
                       </button>
                       <button
                         className={`tracking-sort-btn${sortKey === `unused:${state}` ? ' tracking-sort-btn--active' : ''}`}
-                        onClick={e => { e.stopPropagation(); handleSort(`unused:${state}`); }}
+                        onClick={e => { handleSort(`unused:${state}`); }}
                         title="Ads never run in this state first (by total leads), then used ads (by leads here). Click again to turn off."
                       >
-                        Unused
+                        Unused first
                       </button>
                       <button
                         className={`tracking-sort-btn${sortKey === `reuse:${state}` ? ' tracking-sort-btn--active' : ''}`}
-                        onClick={e => { e.stopPropagation(); handleSort(`reuse:${state}`); }}
+                        onClick={e => { handleSort(`reuse:${state}`); }}
                         title={`Ads last used in ${state} over ${reuseMonths} months ago on top — oldest month first, most leads here first within a month. Click again to turn off.`}
                       >
-                        Reuse
+                        Reuse dormant ads
                       </button>
                       <div className="col-stat-block">
                         {colLeads > 0 && <span style={{ color: '#82d9a2', fontWeight: 700 }}>{colLeads} leads</span>}
@@ -2639,7 +2710,7 @@ export default function AdsTracking() {
                         {colSpend > 0 && colCases > 0 && <span style={{ color: '#3b82f6' }}>CPC ${(colSpend / colCases).toFixed(0)}</span>}
                       </div>
                     </div>
-                    <div className="col-resize-handle" onMouseDown={e => startColResize(state, 75, e)} />
+                    <div className="col-resize-handle" onMouseDown={e => startColResize(state, 62, e)} />
                   </th>
                   );
                 })}
@@ -2712,7 +2783,10 @@ export default function AdsTracking() {
                       {winsOnly && winLabel(adName)}
                       <div className="row-resize-handle" onMouseDown={e => startRowResize(adName, e)} />
                     </td>
+              {showScore && <>
                     <td className="tracking-td-total"><Score item={potential.get(adName)} open={setExplanation}/></td>
+              </>}
+              {wide && <>
                     <td className="tracking-td-date">{fmtDateNum(firstUsed[adName])}</td>
                     <td className="tracking-td-date">
                       {lastUsedByAd[adName]?.active
@@ -2722,18 +2796,23 @@ export default function AdsTracking() {
                     <td className="tracking-td-total" style={{ color: '#94a3b8', fontSize: 12 }}>
                       {totalSpend > 0 ? `$${totalSpend.toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '—'}
                     </td>
+              </>}
                     <td className="tracking-td-total" style={{ color: '#82d9a2', fontSize: 12 }}>
                       {cpl != null ? `$${cpl.toFixed(0)}` : '—'}
                     </td>
+              {wide && <>
                     <td className="tracking-td-total" style={{ color: '#3b82f6', fontSize: 12 }}>
                       {cpc != null ? `$${cpc.toFixed(0)}` : '—'}
                     </td>
+              </>}
                     <td className="tracking-td-total" style={{ fontWeight: 700 }}>
                       {totalLeads > 0 ? totalLeads : '—'}
                     </td>
+              {wide && <>
                     <td className="tracking-td-total" style={{ fontWeight: 700, color: '#3b82f6' }}>
                       {totalCases > 0 ? totalCases : '—'}
                     </td>
+              </>}
                     {orderedStates.map(state => {
                       const leads    = row[state]     || 0;
                       const cases    = caseRow[state] || 0;
@@ -2779,29 +2858,39 @@ export default function AdsTracking() {
               <tr>
                 {selecting && <td />}
                 <td className="tracking-td-ad tracking-tfoot-label">Total</td>
+              {showScore && <>
                 <td />
+              </>}
+              {wide && <>
                 <td className="tracking-td-date tracking-tfoot-label" />
                 <td className="tracking-td-date tracking-tfoot-label" />
+              </>}
                 {(() => {
                   const totSpend = visibleAdNames.reduce((s, a) => s + orderedStates.reduce((s2, st) => s2 + (spendGrid[a]?.[st] || 0), 0), 0);
                   const totLeads = visibleAdNames.reduce((s, a) => s + orderedStates.reduce((s2, st) => s2 + (grid[a]?.[st]      || 0), 0), 0);
                   const totCases = visibleAdNames.reduce((s, a) => s + orderedStates.reduce((s2, st) => s2 + (caseGrid[a]?.[st]  || 0), 0), 0);
                   return (<>
+              {wide && <>
                     <td className="tracking-td-total tracking-tfoot-label" style={{ color: '#94a3b8' }}>
                       {totSpend > 0 ? `$${totSpend.toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '—'}
                     </td>
+              </>}
                     <td className="tracking-td-total tracking-tfoot-label" style={{ color: '#82d9a2' }}>
                       {totLeads > 0 ? `$${(totSpend / totLeads).toFixed(0)}` : '—'}
                     </td>
+              {wide && <>
                     <td className="tracking-td-total tracking-tfoot-label" style={{ color: '#3b82f6' }}>
                       {totCases > 0 ? `$${(totSpend / totCases).toFixed(0)}` : '—'}
                     </td>
+              </>}
                     <td className="tracking-td-total tracking-tfoot-label" style={{ fontWeight: 700 }}>
                       {totLeads > 0 ? totLeads : '—'}
                     </td>
+              {wide && <>
                     <td className="tracking-td-total tracking-tfoot-label" style={{ fontWeight: 700, color: '#3b82f6' }}>
                       {totCases > 0 ? totCases : '—'}
                     </td>
+              </>}
                   </>);
                 })()}
                 {orderedStates.map(state => {
@@ -2865,6 +2954,8 @@ export default function AdsTracking() {
         </div>
       )}
 
+      </div>
+      <div hidden={view!=='CPL comparison'}>
       {/* ── CPL Comparison ──────────────────────────────────────────────────── */}
       {(() => {
         const now      = new Date();
@@ -2944,6 +3035,7 @@ export default function AdsTracking() {
         );
       })()}
 
+      </div>
       {/* Merge dialog */}
       {mergeDialog && (
         <div className="col-mgr-overlay" onClick={e => e.target === e.currentTarget && setMergeDialog(null)}>
