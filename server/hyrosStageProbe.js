@@ -1,3 +1,4 @@
+import {enqueueStage} from './mva/leadSnapshots.js';
 import {createHmac,timingSafeEqual,createHash} from 'node:crypto';
 import path from 'node:path';
 import {mvaRoot,readJson,writeJson} from './mva/store.js';
@@ -54,6 +55,7 @@ export function receiveStage(req,res){
   const report=readJson(file,{seen:[],samples:[],count:0});
   const id=createHash('sha256').update(event.eventId).digest('hex');
   if(!report.seen.includes(id)){
+    enqueueStage(mvaRoot(),event);
     report.seen=[id,...report.seen].slice(0,500);
     report.count++;
     report.samples=[{at:new Date().toISOString(),fields:shape(event)},...report.samples].slice(0,3);

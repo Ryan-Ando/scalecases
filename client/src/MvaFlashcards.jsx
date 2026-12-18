@@ -1,3 +1,4 @@
+import LeadSnapshots from './LeadSnapshots.jsx';
 import LeadTiming from './MvaLeadTiming.jsx';
 import {useEffect,useState} from 'react';
 import {useSpeechToText} from './useSpeechToText.js';
@@ -63,6 +64,7 @@ export default function Flashcards({base,onSaved}){
     {deck && <small>{deck.total} saved · {deck.research} research cards · {deck.at && formatPt(deck.at)}</small>}
     {error && <p role="alert">{error} <button onClick={()=>request()}>Reload</button></p>}
     {deck?.card?<Example key={deck.card.id} card={deck.card} busy={busy} save={request}/>:deck?<p>{deck.completed>=5?'Done for today. New cards arrive after midnight Pacific.':'No fresh examples available. Try again after the next data refresh.'} <button onClick={()=>request()}>Check again</button></p>:busy?'Loading…':null}
+    <LeadSnapshots base={base}/>
     {!!deck?.recentAnswers?.length && <details style={{marginTop:18,fontSize:13}}>
       <summary>Recent answers and notes</summary>
       {deck.recentAnswers.map(a=><p key={a.id} style={{overflowWrap:'anywhere'}}>{a.day} ? {a.name}<br/>You chose {a.choice} ? Bot chose {a.action}{a.note && <><br/>{a.note}</>}</p>)}

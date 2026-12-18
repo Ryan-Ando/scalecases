@@ -1,3 +1,5 @@
+import {report as leadReport} from './leadSnapshots.js';
+import {researchFinding} from './leadResearch.js';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {readJson,writeJson} from './store.js';
@@ -48,7 +50,7 @@ function finding(row,rows,groups){
   return wins.length+' of '+peers.length+' other eligible '+row.state+' ad sets met goal in the same five days. Combined '+(leads?'CPL was $'+(spent/leads).toFixed(2):'spend was $'+spent.toFixed(2)+' with zero leads')+'. Excludes hard cuts and incomplete rows.';
 }
 
-export function deck(doc,answers,calls,now){
+export function deck(doc,answers,calls,now,study={}){
   const day=isoDatePT(now), today=answers.filter(a=>a.day===day);
   const trained=answers.filter(a=>a.choice!=='Skip');
   const rows=(doc?.adsets||[]).filter(usable);
@@ -65,6 +67,10 @@ export function deck(doc,answers,calls,now){
   let row, insight;
   if(wantsResearch){
     for(const candidate of available){
+      const result=researchFinding(study.byState?.[candidate.state],candidate.state,study.stateTrends?.[candidate.state]);
+      if(result){row=candidate;insight=result;break;}
+    }
+    if(!row) for(const candidate of available){
       const text=finding(candidate,rows,groups);
       if(text){row=candidate;insight=text;break;}
     }
@@ -78,12 +84,14 @@ export function deck(doc,answers,calls,now){
 }
 
 export function installCards(router,root,clock){
+  router.get('/lead-snapshots',(req,res)=>res.set('Cache-Control','no-store').json(leadReport(root(),clock(),req.query)));
   function handle(req,res){
     res.set('Cache-Control','no-store');
     const dir=root(), now=new Date(clock()), target=file(dir);
     const answers=readJson(target,[]), doc=readJson(path.join(dir,'dashboard.json'),null);
     const calls=readJson(path.join(dir,'audit.json'),{}).calls||[];
-    let result=deck(doc,answers,calls,now);
+    const study=leadReport(dir,+now);
+    let result=deck(doc,answers,calls,now,study);
     if(req.method==='POST'){
       const {id,choice,note=''}=req.body||{};
       if(![...choices,'Skip'].includes(choice)||typeof note!=='string'||note.length>600) return res.sendStatus(400);
@@ -91,7 +99,7 @@ export function installCards(router,root,clock){
       answers.push(choice==='Skip'?{set:result.card.set,choice,day:result.day}:
         {...result.card,choice,note:note.trim(),day:result.day,at:+now});
       writeJson(target,answers);
-      result=deck(doc,answers,calls,now);
+      result=deck(doc,answers,calls,now,study);
     }
     res.json(result);
   }

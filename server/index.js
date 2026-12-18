@@ -54,6 +54,7 @@ if (isLaw) {
   app.use('/api/mva/hyros-state-cpl', (await import('./mva/hyrosStateCpl.js')).default);   // Hyros spend / Hyros leads by state, today and 5D
   app.use('/api/campaigns', (await import('./routes/campaigns.js')).default);   // campaign grid (3/5/30 d) + on/off switches for the Campaigns widget
   startSchedules = () => {
+    import('./mva/leadSnapshots.js').then(m=>m.startSnapshots()).catch(()=>console.warn('Lead snapshots unavailable'));
     sheets.startSpendSchedule();
     digest.startCampaignCplSchedule();
     try { mva.startMvaSchedule(); }
