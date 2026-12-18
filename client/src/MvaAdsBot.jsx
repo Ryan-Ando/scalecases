@@ -533,7 +533,7 @@ export function MvaAdsBotView() {
           <h1 style={{ fontSize: 20, marginBottom: 4 }}>MVA Ads Bot</h1>
           <small>{status?.schedule?.enabled === false ? 'Scheduler off' : 'Next review ' + nextReview(now)}</small>
           <details><summary>Auto-pause enabled · {doc?.ruleVersion || 'Legacy snapshot'} · Hyros leads only</summary>
-            <p>{doc?.ruleVersion === 'v3.1-auto-pause' ? 'Either 3D or 5D can trigger a pause. Zero leads at $270 spend ($125 in Florida), or 2+ leads above $600 CPL ($300 in Florida). One lead alone is manual review only.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
+            <p>{doc?.ruleVersion === 'v3.2-lead-watch' ? 'Either 3D or 5D can trigger a pause. Zero leads at $270 spend ($125 in Florida), or 2+ leads above $600 CPL ($300 in Florida). One lead alone is manual review only. Spending one state goal after the last lead day flags Watch only.' : 'This snapshot uses earlier rules. Five-day scoring starts on the next refresh.'} Limit scale steps to 20%. Review CBO cuts at campaign level.</p>
             <p>State CPL uses all campaigns across accounts and state-attributed Hyros leads. Earlier cuts require complete 5D totals and at least five state leads.</p>
             <div data-testid="fbcc-note" style={{ color: '#93c5fd', fontSize: 12 }}>{FBCC_NOTE} FB CC columns show TX and FL only. CA: {WEBSITE_LEADS_ONLY_LABEL}.</div></details>
         </div>

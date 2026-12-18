@@ -60,7 +60,7 @@ export function deck(doc,answers,calls,now){
   const recent=new Set(answers.filter(a=>a.choice==='Skip'?a.day===day:+now-a.at<7*86400000).map(a=>a.set));
   const available=rows.filter(r=>!recent.has(r.id));
   const wantsResearch=[1,5,8].includes(trained.length%10);
-  const priority=r=>['Watch','Cut 20%','Kill'].includes(r.action)?0:1;
+  const priority=r=>r.leadWatch?.flag?-1:['Watch','Cut 20%','Kill'].includes(r.action)?0:1;
   available.sort((a,b)=>priority(a)-priority(b)||hash(day+a.id).localeCompare(hash(day+b.id)));
   let row, insight;
   if(wantsResearch){
@@ -73,7 +73,7 @@ export function deck(doc,answers,calls,now){
   if(!row) return stats;
   const {id:set,state,name,goal,proven,cbo,action,reason,windows:{d5,d3,d30}}=row;
   const id=hash(JSON.stringify([day,doc.generatedAt,set,insight,trained.length]));
-  return {...stats,card:{id,set,state,name,goal,proven,cbo,action,reason,d5,d3,d30,
+  return {...stats,card:{id,set,state,name,goal,proven,cbo,action,reason,d5,d3,d30,leadWatch:row.leadWatch,
     finding:insight,preference:preference(row,answers),key:context(row)}};
 }
 

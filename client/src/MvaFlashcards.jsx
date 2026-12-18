@@ -1,3 +1,4 @@
+import LeadTiming from './MvaLeadTiming.jsx';
 import {useEffect,useState} from 'react';
 import {useSpeechToText} from './useSpeechToText.js';
 import {formatPt} from './mvaFreshness.js';
@@ -22,6 +23,7 @@ function Example({card:c,save,busy}){
         </tr>;
       })}</tbody>
     </table></div>
+    <LeadTiming timing={c.leadWatch} blind={!answer || c.action!=='Watch'}/>
     <p>One more lead at current spend would bring 5D CPL to {money(c.d5.spend/(c.d5.hyrosLeads+1))}.</p>
     {c.finding && <p style={{padding:12,background:'#4285f51a',borderLeft:'3px solid #60a5fa'}}>{c.finding}</p>}
     {!answer?<><div className="fc-options">{choices.map(v=><button key={v} disabled={busy} onClick={()=>choose(v)}>{v}</button>)}</div>

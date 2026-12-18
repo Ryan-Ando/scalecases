@@ -1,3 +1,4 @@
+import {addDays} from './time.js';
 // Hyros SOURCE is the Facebook ad set. AD is a separate breakdown and
 // must never be summed back into SOURCE. Use platform IDs, not Hyros link IDs.
 export const columns = {
@@ -149,6 +150,19 @@ export async function nativeLeads({ windows, sets, ads = [], summaryOnly = false
     if (group === 'SOURCE') output.extra = outsideIndex(reports, sets);
     const dest = group === 'SOURCE' ? 'sets' : 'ads';
     output[dest] = matchReports(reports, group === 'SOURCE' ? sets : ads);
+  }
+  // Supplemental windows never affect native coverage or auto-pause eligibility.
+  if(!summaryOnly && output.sets.size){
+    const end=windows.d5.end;
+    await Promise.all(['today','twoDays'].map(async (key,i)=>{
+      try{
+        const report=await reportRows({start:addDays(end,-i),end},'SOURCE',request);
+        for(const [id,count] of matchReports({[key]:report},sets)){
+          const base=output.sets.get(id);
+          if(base) base[key]=count[key];
+        }
+      }catch(err){console.warn('[mva] lead timing unavailable',key,err.message);}
+    }));
   }
   output.calls = calls;
   console.log('[mva] native reports', output.sets.size, 'sets', output.ads.size, 'ads', calls, 'calls');

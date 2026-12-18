@@ -1,3 +1,4 @@
+import {leadWatch,watchDecision} from './leadWatch.js';
 import { adjustForState } from './stateReview.js';
 import { pacificClock } from './time.js';
 import { RULE_VERSION, evaluate, sopFindings, sortRows } from './actions.js';
@@ -176,8 +177,10 @@ export function assembleDashboard({ native, config, reviews = {}, evidence = {},
     };
     const stateReview = reviews[state];
     const cbo = Number(campaign.dailyBudget) > 0 || Number(campaign.lifetimeBudget) > 0;
-    const decision = adjustForState(evaluate(inputs, state, config), inputs, stateReview, campaignTotals[adset.campaignId], cbo, evidence);
-    return { adset, campaign, state, childIds, metrics, decision, stateReview, complete, name };
+    const original = adjustForState(evaluate(inputs, state, config), inputs, stateReview, campaignTotals[adset.campaignId], cbo, evidence);
+    const timing=leadWatch(native?.sets.get(adset.id),adset.metrics||{},windows?.d5?.end,original.goal);
+    const decision=watchDecision(original,timing);
+    return { adset, campaign, state, childIds, metrics, decision, timing, stateReview, complete, name };
   });
 
   const byCampaign = new Map();
@@ -258,6 +261,7 @@ export function assembleDashboard({ native, config, reviews = {}, evidence = {},
       dailyBudget: (cbo ? moneyCtx.budget : row.adset.dailyBudget) || null,
       lifetimeBudget: cbo ? row.campaign.lifetimeBudget || null : null,
       budgetWindow: cbo ? moneyCtx.window : null,
+      leadWatch:row.timing,
       todaySpend:row.adset.metrics?.today?.spend ?? null, prior3:row.complete,
       stateReview: row.stateReview,
       recoveryKey: row.decision.recoveryKey, recoverySample: row.decision.sample,

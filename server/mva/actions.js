@@ -16,7 +16,7 @@ export function actionRank(action) {
   return RANK[action] ?? 9;
 }
 
-export const RULE_VERSION = 'v3.1-auto-pause';
+export const RULE_VERSION = 'v3.2-lead-watch';
 
 export function evaluate(metrics, state, config) {
   const goal = config.goals[state] ?? 300;
