@@ -1,3 +1,4 @@
+import {recentWins,daysBefore} from './recentWins.js';
 import {pacificDay,historyStart,joinTracking} from './trackingLeads.js';
 import {rankCreatives,replayPotential,mergeAdStructure,hasRankingData} from './creativePotential.js';
 import {PotentialTools,PotentialDialog,Score} from './CreativePotential.jsx';
@@ -1062,6 +1063,23 @@ export default function AdsTracking() {
   const [mode,setMode] = useState(()=>localStorage.getItem('trackingMode') === 'meta' ? 'meta' : 'submission');
   const native=mode!=='meta';
   const todayPT=pacificDay();
+  const [winsOnly,showWins]=useState(false);
+  const [minWins,setMinWins]=useState(2);
+  const [delivery,setDelivery]=useState(null);
+  const [retryWins,retry]=useState(0);
+  const winVersion=todayPT+'/'+gridRefresh+'/'+retryWins;
+  const winReport=useTrackingReport(winsOnly?daysBefore(todayPT,13):'',todayPT,winVersion,'submission');
+  useEffect(()=>{
+    if(!winsOnly || delivery?.version===winVersion) return;
+    let stopped=false;
+    apiFetch('/api/facebook/daily?level=ad&full=true&spendOnly=true&start='+daysBefore(todayPT,20)+'&end='+todayPT)
+      .then(rows=>{
+        if(!Array.isArray(rows)) throw Error();
+        if(!stopped) setDelivery({rows,version:winVersion});
+      }).catch(()=>{if(!stopped) setDelivery({error:true,version:winVersion});});
+    return ()=>{stopped=true;};
+  },[winsOnly,winVersion,todayPT,delivery]);
+
   const history=useMemo(()=>historyStart(allAds,todayPT),[allAds,todayPT]);
   const custom=!!(rangeStart && rangeEnd && rangeStart<=rangeEnd);
   const since=custom ? rangeStart : leadCutoffEnabled && leadCutoffDate ? leadCutoffDate : history;
@@ -1494,7 +1512,7 @@ export default function AdsTracking() {
       if (!name || seen.has(name) || deletedAds.has(name) || absorbedMembers.has(name)) continue;
       const canonical = memberToCanonical[name] || name;
       // Cutoff filter: hide ads whose earliest creation date is before the cutoff
-      if (cutoffEnabled && cutoffDate) {
+      if (!winsOnly && cutoffEnabled && cutoffDate) {
         const created = firstCreated[canonical];
         if (created && created < cutoffDate) continue;
       }
@@ -1509,7 +1527,7 @@ export default function AdsTracking() {
       if (seen.has(g.canonical) || rawNames.has(g.canonical)) continue;
       if (deletedAds.has(g.canonical) || absorbedMembers.has(g.canonical)) continue;
       if (!g.members.some(m => rawNames.has(m) && !deletedAds.has(m))) continue;
-      if (cutoffEnabled && cutoffDate) {
+      if (!winsOnly && cutoffEnabled && cutoffDate) {
         const created = firstCreated[g.canonical];
         if (created && created < cutoffDate) continue;
       }
@@ -1517,7 +1535,7 @@ export default function AdsTracking() {
       names.push(g.canonical);
     }
     return names;
-  }, [allAds, deletedAds, absorbedMembers, memberToCanonical, firstCreated, cutoffEnabled, cutoffDate, allMergeGroups]);
+  }, [allAds, deletedAds, absorbedMembers, memberToCanonical, firstCreated, cutoffEnabled, cutoffDate, allMergeGroups,winsOnly]);
 
   const sheetByName = {};
 
@@ -1938,8 +1956,35 @@ export default function AdsTracking() {
     });
   }, [adNames, potential, sortKey, sortDir, grid, caseGrid, spendGrid, firstUsed, states, usedInState, lastUsedByAd, lastUsedGrid, reuseMonths]);
 
+  const winData=delivery?.version===winVersion ? delivery : null;
+  const winError=winData?.error || winReport?.error || winReport?.stale;
+  const winReady=!!(winsOnly && !winError && winData?.rows && winReport?.byAd && !winReport.loading);
+  const wins=useMemo(()=>winReady?recentWins({
+    ads:allAds,daily:winData.rows,byAd:winReport.byAd,end:todayPT,
+    stateOf:a=>extractState(a.campaignName),canonical:memberToCanonical,hidden:deletedAds,min:minWins
+  }):new Map(),[winReady,winData,winReport,allAds,todayPT,memberToCanonical,deletedAds,minWins]);
+  function winLabel(name){
+    return wins.get(name)?.map(w=><div key={w.id} style={{fontSize:12,color:'var(--green)',whiteSpace:'normal',marginTop:5,lineHeight:1.45}} title={'Ad '+w.id+' / Last spend '+w.last}>
+      <b>{w.state} &middot; ${w.cpl.toFixed(2)} CPL</b> vs ${w.goal} goal &middot; {w.leads} leads<br/>
+      Started {w.first.slice(5)} &middot; ${w.spend.toFixed(2)} spent
+    </div>);
+  }
+  const winControl=<><label style={{display:'inline-flex',alignItems:'center',gap:6,fontSize:13}}>
+    <input type="checkbox" checked={winsOnly} onChange={e=>showWins(e.target.checked)}/> Recent wins
+  </label>
+  {winsOnly && <>
+    <select aria-label="Minimum winning leads" value={minWins} onChange={e=>setMinWins(+e.target.value)} style={{background:'var(--surface)',color:'var(--text)',padding:6,border:'1px solid var(--border)',borderRadius:6}}>
+      {[1,2,3,5].map(n=><option key={n} value={n}>{n}+ leads</option>)}
+    </select>
+    <small style={{flexBasis:'100%',lineHeight:1.5}} role="status">
+      {winError?'Recent wins unavailable. ':!winReady?'Checking Meta spend and Hyros submissions... ':winData.rows.incomplete?'Partial or cached Meta data. Some wins may be missing. ':!wins.size?'No qualifying tests. ':''}
+      {winError && <button onClick={()=>retry(v=>v+1)}>Retry</button>}
+      {' '}Tests started in the last 14 days, including restarts after 7 days without spend. Green figures use Hyros submissions and Meta spend per ad ID through today at or below state goal. Creation cutoff ignored. Other columns keep their selected dates and source.
+    </small>
+  </>}</>;
   const matchingAdNames = useMemo(() => {
     const base = sortedAdNames.filter(n=>{
+      if (winsOnly && !wins.has(n)) return false;
       if (hideCityAds && isCityAd(n)) return false;
       if (!rankingReady) return true;
       const item=potential.get(n);
@@ -1953,7 +1998,7 @@ export default function AdsTracking() {
         ? tags.some(t => n.includes(t))
         : tags.every(t => n.includes(t));
     });
-  }, [sortedAdNames, filterTags, filterMode, hideCityAds, target, opportunity, potential, rankingReady]);
+  }, [sortedAdNames, filterTags, filterMode, hideCityAds, target, opportunity, potential, rankingReady,winsOnly,wins]);
 
   // Use the same all-history, merged state membership as the unused-state sort.
   const byStateCount = useMemo(() => {
@@ -2140,8 +2185,8 @@ export default function AdsTracking() {
 
   // ── Render ──────────────────────────────────────────────────────────────────
   if (mobile) return (
-    <MobileTracking stateCountControl={<>{sourceControl}{stateCountControl}{opportunityTools}</>}
-      potential={potential} openScore={setExplanation} rankFirst={sortKey==='potential'} releaseSort={()=>setSortKey('date')} discover={!!(opportunity||target)} adNames={visibleAdNames} grid={grid} states={states} stateLabel={accountLabel}
+    <MobileTracking stateCountControl={<>{sourceControl}{stateCountControl}{winControl}{opportunityTools}</>}
+      potential={potential} openScore={setExplanation} rankFirst={sortKey==='potential'} releaseSort={()=>setSortKey('date')} winLabel={winsOnly?winLabel:null} discover={!!(opportunity||target||winsOnly)} adNames={visibleAdNames} grid={grid} states={states} stateLabel={accountLabel}
       createdOf={name => firstCreated[memberToCanonical[name] || name]}
       leadsSince={rangeAds ? `${rangeStart} to ${rangeEnd}` : leadCutoffEnabled ? leadCutoffDate : 'all time'}
       lastSync={lastSync ? timeAgo(lastSync) : null} syncing={syncing} onSync={() => sync(false)} loading={leadCutoffLoading} />
@@ -2329,7 +2374,7 @@ export default function AdsTracking() {
             style={{ fontSize: 12, padding: '5px 10px', border: 'none', background: 'transparent', color: 'var(--text)', outline: 'none', minWidth: 180 }}
           />
         </div>
-        {stateCountControl}
+        {stateCountControl}{winControl}
         {filterTags.length > 0 && (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
@@ -2358,7 +2403,7 @@ export default function AdsTracking() {
       {/* Grid stats */}
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10, gap: 10, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-          {(target || opportunity || stateCountFilter || filterTags.length > 0 || hideCityAds) ? `${visibleAdNames.length} of ${adNames.length} ads` : `${adNames.length} unique ads`}
+          {(winsOnly || target || opportunity || stateCountFilter || filterTags.length > 0 || hideCityAds) ? `${visibleAdNames.length} of ${adNames.length} ads` : `${adNames.length} unique ads`}
           {deletedAds.size > 0 && ` · ${deletedAds.size} hidden`}
           {(rangeStart && rangeEnd) && ` · ${rangeStart} – ${rangeEnd}`}
         </span>
@@ -2366,7 +2411,7 @@ export default function AdsTracking() {
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'var(--text-muted)', userSelect: 'none' }} title="Hide ads whose earliest creation date is before this date">
           <input
             type="checkbox"
-            checked={cutoffEnabled}
+            checked={!winsOnly && cutoffEnabled} disabled={winsOnly}
             onChange={e => setCutoffEnabled(e.target.checked)}
             style={{ accentColor: 'var(--green)', width: 13, height: 13 }}
           />
@@ -2375,7 +2420,7 @@ export default function AdsTracking() {
             type="date"
             value={cutoffDate}
             onChange={e => setCutoffDate(e.target.value)}
-            disabled={!cutoffEnabled}
+            disabled={winsOnly || !cutoffEnabled}
             style={{
               fontSize: 11, padding: '1px 4px', borderRadius: 4,
               border: '1px solid var(--border)', background: 'var(--bg)',
@@ -2664,6 +2709,7 @@ export default function AdsTracking() {
                           </>
                         )}
                       </div>
+                      {winsOnly && winLabel(adName)}
                       <div className="row-resize-handle" onMouseDown={e => startRowResize(adName, e)} />
                     </td>
                     <td className="tracking-td-total"><Score item={potential.get(adName)} open={setExplanation}/></td>

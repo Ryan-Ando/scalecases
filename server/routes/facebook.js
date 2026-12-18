@@ -1096,8 +1096,8 @@ router.get('/ads', async (req, res) => {
 // ── Shared daily-insights fetcher (used by /daily endpoint + prefetch) ───────
 // Pulls cost_per_result + actions so every daily row gets a per-day `results` count via
 // extractResults (matches Ads Manager — spend÷CPR first, raw event count as fallback).
-async function fetchDailyInsights({ level, datePreset, start, end, date, adIdList, adsetIdList, full, bot = false }) {
-  const fields = level === 'ad'
+async function fetchDailyInsights({ level, datePreset, start, end, date, adIdList, adsetIdList, full, bot = false, spendOnly = false }) {
+  const fields = spendOnly ? 'ad_id,date_start,spend' : level === 'ad'
     ? `ad_id,ad_name,campaign_name,spend,impressions,unique_inline_link_clicks,cpm,date_start,date_stop,cost_per_result,actions`
     : level === 'adset'
     ? `adset_id,adset_name,campaign_name,spend,impressions,unique_inline_link_clicks,cpm,date_start,date_stop,cost_per_result,actions`
@@ -1153,7 +1153,7 @@ async function fetchDailyInsights({ level, datePreset, start, end, date, adIdLis
 
   const idKey = level === 'ad' ? 'ad_id' : level === 'adset' ? 'adset_id' : 'campaign_id';
   const deduped = [...new Map(all.map(r => [`${r[idKey]}:${r.date_start}`, r])).values()];
-  const enriched = deduped.map(r => ({ ...r, ...extractResults(r) }));
+  const enriched = spendOnly ? deduped.map(({ad_id,date_start,spend})=>({ad_id,date_start,spend})) : deduped.map(r => ({ ...r, ...extractResults(r) }));
   const isSpendTracker = level === 'campaign' && start && end && !adIdList && !adsetIdList;
   const result = (full || isSpendTracker) ? enriched : enriched.filter(r => !BLACKLIST_DATES.has(r.date_start));
   result.failedAccounts = failedAccounts;
@@ -1169,13 +1169,14 @@ router.get('/daily', async (req, res) => {
               : adsetIdList?.length         ? 'adset'
               : (req.query.level || 'campaign');
   const full = req.query.full === 'true';
-  const cacheKey = `daily:${level}:${date_preset||''}:${ad_ids||''}:${adset_ids||''}:${date||''}:${start||''}:${end||''}:${full}`;
+  const spendOnly = level === 'ad' && req.query.spendOnly === 'true';
+  const cacheKey = (spendOnly ? 'spend-only:' : '') + `daily:${level}:${date_preset||''}:${ad_ids||''}:${adset_ids||''}:${date||''}:${start||''}:${end||''}:${full}`;
   try {
     const cached = cacheGet(cacheKey);
     if (cached) return sendCachedPayload(res, cached);
 
     const buildDailyPayload = async () => {
-      const result = await fetchDailyInsights({ level, datePreset: date_preset, start, end, date, adIdList, adsetIdList, full });
+      const result = await fetchDailyInsights({ level, datePreset: date_preset, start, end, date, adIdList, adsetIdList, full, spendOnly });
       const failed = result.failedAccounts || [];
       if (failed.length && failed.length >= adAccounts().length) {
         throw new Error(`all ad accounts are rate-limit cooling — daily fetch skipped (${failed.length} accounts)`);

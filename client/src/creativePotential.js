@@ -1,6 +1,6 @@
 import { creativeKey } from './creativeMatching.js';
 
-const defaultGoals = { CA:300, FL:150, TX:400, WA:350 };
+export const defaultGoals = { CA:300, FL:150, TX:400, WA:350 };
 const clamp = (n,limit=1) => Math.min(limit,Math.max(-limit,n));
 const day = 86400000;
 const injury = /\b(missed work|lost wages|whip ?lash|neck(?: pain)?|back(?: pain)?|police report|pr|passenger|shoulder|knee|headache)\b/gi;

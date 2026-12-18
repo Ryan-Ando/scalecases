@@ -18,7 +18,7 @@ function stored(key, fallback) { try { return JSON.parse(localStorage.getItem(ke
 function store(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* storage blocked */ } }
 
 // ── Ads Tracking: ad name, date created, total leads in the chosen states ──────────────
-export function MobileTracking({ stateCountControl, potential, openScore, rankFirst, releaseSort, discover, adNames, grid, createdOf, states, stateLabel, leadsSince, lastSync, syncing, onSync, loading }) {
+export function MobileTracking({ winLabel, stateCountControl, potential, openScore, rankFirst, releaseSort, discover, adNames, grid, createdOf, states, stateLabel, leadsSince, lastSync, syncing, onSync, loading }) {
   const [picked, setPicked] = useState(() => stored('mobileTrackingStates', []));   // [] = all states
   const [sort, setSort] = useState(() => stored('mobileTrackingSort', 'leads'));
   const order=rankFirst?'potential':sort;
@@ -31,7 +31,7 @@ export function MobileTracking({ stateCountControl, potential, openScore, rankFi
   const q = query.trim().toLowerCase();
   const rows = adNames
       .map(name => ({ name, created: createdOf(name), leads: active.reduce((s, st) => s + (grid[name]?.[st] || 0), 0) }))
-      .filter(r => (includeZero || r.leads > 0) && (!q || r.name.toLowerCase().includes(q)))
+      .filter(r => (winLabel || includeZero || r.leads > 0) && (!q || r.name.toLowerCase().includes(q)))
       .sort(order==='potential' ? (a,b)=>(potential.get(b.name)?.score ?? -1)-(potential.get(a.name)?.score ?? -1) : order === 'newest' ? (a, b) => (b.created || '').localeCompare(a.created || '') || b.leads - a.leads
         : (a, b) => b.leads - a.leads || (b.created || '').localeCompare(a.created || ''));
   const total = rows.reduce((s, r) => s + r.leads, 0);
@@ -68,6 +68,7 @@ export function MobileTracking({ stateCountControl, potential, openScore, rankFi
           <div key={r.name} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderTop: i ? '1px solid var(--border)' : 'none' }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>{r.name}</div>
+              {winLabel?.(r.name)}
               <Score item={potential.get(r.name)} open={openScore}/>
               <div style={muted}>{r.created ? `created ${r.created}` : 'created —'}</div>
             </div>
