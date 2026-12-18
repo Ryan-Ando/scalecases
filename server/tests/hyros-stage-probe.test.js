@@ -19,6 +19,9 @@ test('rejects unsigned and tampered events, deduplicates signed deliveries, retu
  assert.equal(send(raw,sig),200);
  const result=stageStatus({},res);
  assert.equal(result.count,1);
+ assert.equal(result.rejected[0].reason,'signature');
+ assert.equal(result.rejected[1].reason,'missing signature');
+ assert.ok(!JSON.stringify(result).includes(sig));
  assert.equal(result.samples[0].fields.body.lead.lastSource.adSource.adSourceId,'string');
  assert.doesNotMatch(JSON.stringify(result),/private|email/);
 });

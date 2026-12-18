@@ -4,11 +4,28 @@ import {mvaRoot,readJson,writeJson} from './mva/store.js';
 
 export function verified(raw,signature,secret){
   if(!signature || !secret) return false;
-  const provided=signature.replace(/^sha256=/i,'');
-  const encoding=/^[0-9a-f]{64}$/i.test(provided)?'hex':'base64';
-  const bytes=Buffer.from(provided,encoding);
-  const expected=createHmac('sha256',secret).update(raw).digest();
+  const timed=/^t=(\d{10,13}),\s*v1=([A-Za-z0-9+/_=-]+)$/.exec(signature);
+  const provided=timed?timed[2]:signature.replace(/^(?:sha256|v1)[=:]\s*/i,'');
+  const hex=/^[0-9a-f]{64}$/i.test(provided);
+  if(!hex && !/^[A-Za-z0-9+/_-]{43}=?$/.test(provided)) return false;
+  const bytes=Buffer.from(provided,hex?'hex':'base64');
+  const mac=createHmac('sha256',secret);
+  if(timed) mac.update(timed[1]+'.');
+  const expected=mac.update(raw).digest();
   return bytes.length===expected.length && timingSafeEqual(bytes,expected);
+}
+
+// Only bounded transport metadata, never unverified payloads or signature values.
+let rejected=[];
+function reject(req,res,status,reason){
+  const sig=req.get('X-Hyros-Signature')||'';
+  const info={at:new Date().toISOString(),status,reason,
+    json:!!req.is?.('application/json'),bytes:req.body?.length||0,
+    headerLength:sig.length,hex:/^[0-9a-f]{64}$/i.test(sig),
+    timestamp:!!req.get('X-Hyros-Timestamp'),
+    components:sig.split(',').slice(0,4).map(x=>/^(sha256|t|v1|v0|timestamp|signature)[=:]/i.exec(x.trim())?.[1]||'other')};
+  rejected=[info,...rejected].slice(0,5);
+  return res.sendStatus(status);
 }
 
 // Diagnostic only. Persist the structure of recognized fields, never contact details,
@@ -29,10 +46,10 @@ export function shape(obj,depth=0){
 export function receiveStage(req,res){
   if(!process.env.HYROS_STAGE_SECRET) return res.sendStatus(503);
   const sig=req.get('X-Hyros-Signature');
-  if(!Buffer.isBuffer(req.body)||!verified(req.body,sig,process.env.HYROS_STAGE_SECRET)) return res.sendStatus(401);
+  if(!Buffer.isBuffer(req.body)||!verified(req.body,sig,process.env.HYROS_STAGE_SECRET)) return reject(req,res,401,!Buffer.isBuffer(req.body)?'body':sig?'signature':'missing signature');
   let event;
-  try{event=JSON.parse(req.body.toString('utf8'));}catch{return res.sendStatus(400)}
-  if(event?.type!=='lead.stage.changed'||typeof event.eventId!=='string'||!event.eventId) return res.sendStatus(400);
+  try{event=JSON.parse(req.body.toString('utf8'));}catch{return reject(req,res,400,'json')}
+  if(event?.type!=='lead.stage.changed'||typeof event.eventId!=='string'||!event.eventId) return reject(req,res,400,event?.type!=='lead.stage.changed'?'type':'id');
   const file=path.join(mvaRoot(),'stage-diagnostics.json');
   const report=readJson(file,{seen:[],samples:[],count:0});
   const id=createHash('sha256').update(event.eventId).digest('hex');
@@ -46,5 +63,5 @@ export function receiveStage(req,res){
 }
 export function stageStatus(req,res){
   const {count,samples}=readJson(path.join(mvaRoot(),'stage-diagnostics.json'),{count:0,samples:[]});
-  return res.set('Cache-Control','no-store').json({configured:!!process.env.HYROS_STAGE_SECRET,count,samples});
+  return res.set('Cache-Control','no-store').json({configured:!!process.env.HYROS_STAGE_SECRET,count,samples,rejected});
 }

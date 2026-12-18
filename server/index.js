@@ -15,7 +15,7 @@ app.use(cors({
 }));
 if(isLaw){
   const {receiveStage}=await import('./hyrosStageProbe.js');
-  app.post('/hooks/hyros/stage',express.raw({type:'application/json',limit:'256kb',inflate:false}),receiveStage);
+  app.post('/hooks/hyros/stage',express.raw({type:()=>true,limit:'256kb',inflate:false}),receiveStage);
 }
 app.use(express.json({ limit: '30mb' }));
 app.use(express.urlencoded({ extended: true, limit: '30mb' }));
