@@ -3072,7 +3072,7 @@ router.post('/webhook', async (req, res) => {
   res.sendStatus(200); // respond fast — Hyros retries on timeout
 
   const payload = req.body || {};
-  console.log('Hyros webhook:', payload.type, payload.eventId);
+  console.log('Hyros webhook received');
 
   if (payload.type !== 'lead.opted.in') return;
 
@@ -3089,7 +3089,7 @@ router.post('/webhook', async (req, res) => {
   } catch { /* referrer may be empty or malformed */ }
 
   if (!adsetId) {
-    console.warn('Hyros webhook: no adsetId found', JSON.stringify(payload).slice(0, 300));
+    console.warn('Hyros webhook: no adsetId found');
     return;
   }
 
