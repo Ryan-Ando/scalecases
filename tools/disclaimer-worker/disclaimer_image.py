@@ -266,23 +266,45 @@ def run_image(path, text, out_path, opts=None):
     H, W = gray.shape
     protect = opts.get("protect_copy", False)
     band = find_disclaimer_band(gray, protect)
-    if band is None:
-        raise ValueError("No safe small-print block at the bottom. Check the original before retrying.")
+    inserted = band is None
+    if inserted:
+        # Uncertain detection must never paint over the source. Reserve space
+        # inside the original canvas and keep the entire creative in view.
+        for height in range(int(H * .065), H // 10 + 1):
+            if fit_in_band(text, font_path, W, H, H - height, H - 1, 0, W):
+                break
+        else:
+            raise ValueError("Disclaimer is too long for a separate footer at a readable size.")
+        width = round(W * (H - height) / H)
+        scaled = im.resize((width, H - height), Image.Resampling.LANCZOS)
+        im = Image.new("RGB", (W, H), (20, 22, 26))
+        im.paste(scaled, ((W - width) // 2, 0))
+        rgb = np.array(im)
+        band = (H - height, H - 1)
+        flags.append("separate_footer")
+        log.append("No confident match. Preserved the full creative above a separate footer. Check for duplicate fine print.")
+        force = "auto"
+        band_scale = 1
     y0, y1 = band
     pad = max(4, int(H * 0.004))
-    y0 = max(0, y0 - pad); y1 = min(H - 1, y1 + pad)
+    if not inserted:
+        y0 = max(0, y0 - pad); y1 = min(H - 1, y1 + pad)
     if band_scale != 1.0:
         y0 = max(0, y1 - int((y1 - y0) * band_scale))
         flags.append("band_scaled")
     y0 = max(y0, footer_limit(H, protect), band[0] - pad)
-    if band_scale == 1 and not protect:
+    if not inserted and band_scale == 1 and not protect:
         start = room_for_footer(gray, text, font_path, y0, y1, protect)
         if start < y0:
             flags.append("band_grown")
             y0 = start
     if protect:
         flags.append("copy_protected")
-    method, bg, text_color, (x0, x1), row_fill = analyze(rgb, y0, y1)
+    if inserted:
+        method, bg, text_color = "solid", (20, 22, 26), (255, 255, 255)
+        x0, x1 = 0, W - 1
+    else:
+        method, bg, text_color, (x0, x1), row_fill = analyze(rgb, y0, y1)
     log.append(f"band y{y0}-{y1}, text x{x0}-{x1}, detected method={method}, bg={bg}")
     if force != "auto" and force != method:
         flags.append("forced_method")

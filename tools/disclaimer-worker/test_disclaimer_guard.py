@@ -41,6 +41,21 @@ class GuardTests(unittest.TestCase):
         self.assertGreaterEqual(image.room_for_footer(gray, "Terms apply. " * 42, image.FONT_REG,
                                                        1170, 1268, True), image.footer_limit(1280, True))
 
+    def test_separate_footer_preserves_entire_creative(self):
+        with tempfile.TemporaryDirectory() as root:
+            src, out = [str(Path(root) / name) for name in ("in.png", "out.png")]
+            original = sample(True, False)
+            original.save(src)
+            result = image.run_image(src, "Terms apply.", out, {"protect_copy": True})
+            self.assertIn("separate_footer", result["flags"])
+            h = result["band"][0]
+            w = round(original.width * h / original.height)
+            left = (original.width - w) // 2
+            with Image.open(out) as rendered:
+                self.assertEqual(original.size, rendered.size)
+                np.testing.assert_array_equal(np.asarray(rendered)[:h, left:left+w],
+                    np.asarray(original.resize((w, h), Image.Resampling.LANCZOS)))
+
     def test_image_output(self):
         with tempfile.TemporaryDirectory() as root:
             src, out = [str(Path(root) / name) for name in ("in.png", "out.png")]

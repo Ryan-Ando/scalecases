@@ -23,6 +23,8 @@ const FLAG_LABELS = {
   swap_unlocated: 'phrase found by OCR but its words could not be located',
   swap_no_font: 'no matching font for the swapped word',
   swap_video_unsupported: 'text swaps are not applied to video yet',
+  separate_footer: 'Added a separate footer. Check for duplicate fine print.',
+  verified_paragraph: 'Small print extends into the bottom eighth. Check placement.',
   copy_protected: 'Ad copy guard applied. Check coverage before approval.',
   check_skipped: 'Some footage was left untouched. Check disclaimer coverage.',
   swap_not_found: 'phrase not found in this ad — file unchanged',
@@ -239,7 +241,7 @@ export function ItemCard({ job, item, onChanged }) {
         {['review', 'rejected', 'error', 'approved'].includes(item.status) && (
           <>
           {item.overrides?.disclaimer !== false && <button className="btn btn--sm" disabled={!!busy}
-            title="Retry from the original using only small print in the bottom 10%. Skip new opening panels and reset manual placement."
+            title="Retry from the original prioritizing the bottom 10%. A verified video paragraph can extend to 12.5%. Skip new opening panels and reset manual placement."
             onClick={() => {
               const style = toWorkerOverrides({ ...ov, ranges: '', region: 'auto', band_scale: 1 }, item.kind);
               setOv(prev => ({ ...prev, ranges: '', region: 'auto', band_scale: 1 }));
@@ -303,7 +305,7 @@ export default function Disclaimers() {
         </div>
         <div className={`dz-worker ${online ? 'dz-worker--on' : 'dz-worker--off'}`}>
           <span className="s-dot" /> {online ? `Worker online${health?.ffmpeg ? '' : ' · ffmpeg missing'}${active ? ' · rendering' : ''}${health && !health.library_root_ok ? ' · library root not set' : health?.shared ? ' · synced via Drive' : health ? ' · not synced (Drive folder not found)' : ''}` : 'Worker offline'}
-          {online && health?.version < 6 && <div className="dz-err">Update the helper for ad copy protection. <HelperSetup what="the new detection rules" /></div>}
+          {online && health?.version < 7 && <div className="dz-err">Update the helper for ad copy protection. <HelperSetup what="the new detection rules" /></div>}
           {!online && <div className="dz-muted dz-small" style={{ maxWidth: 520 }}><HelperSetup what="Disclaimers" /> Then <button className="dz-link" onClick={() => void refreshState()}>retry</button>.</div>}
         </div>
       </div>

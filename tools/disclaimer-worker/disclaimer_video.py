@@ -84,7 +84,11 @@ def text_runs(gray, y0, y1):
     win = np.lib.stride_tricks.sliding_window_view(gp, k, axis=1)
     mn, mx = win.min(axis=2), win.max(axis=2)
     sc = (((g > 170) & (g - mn > 90)) | ((g < 90) & (mx - g > 90))).sum(axis=1)
-    rows = np.where(sc >= max(12, int(gray.shape[1] * 0.012)))[0]
+    threshold = max(12, int(gray.shape[1] * 0.012))
+    peak = np.percentile(sc, 95)
+    if peak > gray.shape[1] * 0.25:
+        threshold = max(threshold, peak * 0.14)
+    rows = np.where(sc >= threshold)[0]
     if len(rows) == 0:
         return []
     runs, s = [], rows[0]
@@ -95,7 +99,7 @@ def text_runs(gray, y0, y1):
     return runs
 
 
-def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, band_scale=1.0, protect=False):
+def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, band_scale=1.0, protect=False, paragraph=False):
     """Sample full-res frames across one presence range; return band geometry and method,
     or a string reason when the text is not a disclaimer, or None when no band was found."""
     samples = sorted(set(int(round(a + (b - a) * t)) for t in (0.1, 0.35, 0.6, 0.9)))
@@ -116,6 +120,8 @@ def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, 
         real = [x for x in rr if x >= 3]      # 1-2 px runs are stray edges, not text lines
         if strict and (len(real) < 4 or (real and float(np.median(real)) > 0.016 * H)):
             continue
+        if paragraph and (len(real) < 5 or max(real) > 0.018 * H):
+            return "no consistent paragraph of fine print"
         runs.append(rr)
         y0, y1 = band
         pad = max(4, int(H * 0.004)); y0 = max(0, y0 - pad); y1 = min(H - 1, y1 + pad)
@@ -360,6 +366,14 @@ def run_video(path, text, out_path, opts=None):
     for ri, rg in enumerate(ranges):
         region, a, b = rg["region"], rg["a"], rg["b"]
         r = analyze_range(path, a, b, W, H, style, frost, region, strict=not manual, band_scale=band_scale, protect=protect)
+        if isinstance(r, str) and protect and not manual and region == "bottom":
+            # A full paragraph can extend past 10%. Require dense small type
+            # and agreement across all samples before accepting the outer eighth.
+            candidate = analyze_range(path, a, b, W, H, style, frost, region,
+                                      strict=True, band_scale=band_scale, protect=False, paragraph=True)
+            if isinstance(candidate, dict):
+                r = candidate
+                flags.append("verified_paragraph")
         if r is None:
             rejected.append(dict(region=region, a=a, b=b, reason="could not locate a text band"))
             flags.append("range_unlocated"); continue
