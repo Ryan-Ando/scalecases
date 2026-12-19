@@ -30,8 +30,15 @@ FONT_PATH = FONT_REG
 FROST_WHITE = 0.45   # how much the blurred panel is lightened toward white (0 = plain blur)
 
 
-def find_disclaimer_band(gray, search_frac=0.30, gap=34, min_trans=12, absorb_short_tail=False):
-    """Return (y0, y1) of the bottom-most tight cluster of text-like rows, or None."""
+def footer_limit(height, protect=False):
+    # Round inward to an even row for chroma-subsampled video masks.
+    row = height - height // (10 if protect else 8)
+    return row + row % 2
+
+
+def find_disclaimer_band(gray, protect=False):
+    """Inspect extra context above the footer to see whole glyphs at its boundary."""
+    search_frac, min_trans = 0.22, 12
     H, W = gray.shape
     top = int(H * (1 - search_frac))
     g = gray[top:, :].astype(int)
@@ -45,7 +52,12 @@ def find_disclaimer_band(gray, search_frac=0.30, gap=34, min_trans=12, absorb_sh
     thin = ((g > 170) & (g - mn > 90)) | ((g < 90) & (mx - g > 90))
     sc = thin.sum(axis=1)
     thr = max(min_trans, int(W * 0.012))
-    rows = np.where(sc >= thr)[0]
+    # On textured footage the gaps between dense lines can still contain
+    # dozens of edges. Separate those lines using the footer's own contrast.
+    footer = sc[-max(1, H // 8):]
+    peak = float(np.percentile(footer, 95))
+    threshold = max(thr, 0.14 * peak) if peak > 0.25 * W else thr
+    rows = np.where(sc >= threshold)[0]
     if len(rows) == 0:
         return None
     runs, s = [], rows[0]
@@ -53,37 +65,28 @@ def find_disclaimer_band(gray, search_frac=0.30, gap=34, min_trans=12, absorb_sh
         if b - a > 1:
             runs.append((s, a)); s = b
     runs.append((s, rows[-1]))
-    # seed = bottom-most run that is clearly dense small text (ignore 1-2 row specks)
-    seed = None
-    for a, b in runs[::-1]:
-        if b - a + 1 >= 4 and sc[a:b + 1].mean() >= 3 * thr:
-            seed = (a, b); break
-    if seed is None:
+    floor = footer_limit(H, protect)
+    pad = max(4, int(H * 0.004))
+    max_line = max(5, int(H * (0.014 if protect else 0.018)))
+    lines = []
+    for a, b in reversed(runs):
+        if b - a < 2:
+            continue
+        if lines and lines[-1][0] - b > max(5, H * 0.012):
+            break
+        if b - a + 1 > max_line or top + a < floor:
+            # Never truncate a paragraph or include a headline touching the footer.
+            if lines and b - a + 1 > max_line and lines[-1][0] - b > max(pad, int(H * 0.008)):
+                break
+            return None
+        if sc[a:b + 1].mean() < 2 * thr:
+            if lines:
+                break
+            continue
+        lines.append((a, b))
+    if len(lines) < 3 or top + lines[0][1] < H * 0.95:
         return None
-    y0, y1 = seed
-    L0 = y1 - y0 + 1          # glyph-body height of one disclaimer line
-    S = np.percentile(sc[y0:y1 + 1], 75)
-    # climb upward row by row: a row belongs to the disclaimer if it is at least 55% as dense
-    # as the disclaimer itself. Captions, photo texture and box edges score far lower.
-    dense = sc >= max(thr, 0.55 * S)
-    r = y0 - 1; last_dense = y0
-    while r >= 0 and last_dense - r <= gap:
-        if dense[r]:
-            last_dense = r; y0 = r
-        r -= 1
-    # absorb one trailing short line (the short centred last line of the paragraph). Only wanted
-    # when the climb ends at the paragraph's LAST line, i.e. the image was flipped to find a
-    # top-of-frame disclaimer; at the bottom of a frame the nearest sparse run above is UI.
-    above = [(a, b) for a, b in runs if b < y0 and y0 - b - 1 <= gap] if absorb_short_tail else []
-    if above:
-        a, b = max(above, key=lambda r: r[1])
-        if (b - a + 1) <= 1.6 * L0 and sc[a:b + 1].mean() >= thr:
-            y0 = a
-    # include sparse rows glued to the top of the block (ascender tops of the first line)
-    n = 0
-    while y0 - 1 >= 0 and sc[y0 - 1] >= thr and n < 15:
-        y0 -= 1; n += 1
-    return top + y0, top + y1
+    return int(top + lines[-1][0]), int(top + lines[0][1])
 
 
 def color_dist(arr, c):
@@ -145,35 +148,38 @@ def min_font_px(H):
     return max(10, int(round(H * 0.0095)))
 
 
-def fit_or_grow(text, font_path, W, H, y0, y1, x0, x1, region="bottom", log=None, flags=None):
-    """Fit the text in the old band; if it only fits below the minimum size (the new text is
-    longer than the old one), widen to the frame margins and grow the band away from the frame
-    edge until it fits. Returns (fit, y0, y1, tx0, tx1) or None."""
-    pad = max(4, int(H * 0.004)); margin = int(W * 0.015)
-    tx0, tx1 = max(margin, x0), min(W - margin, x1)
-    mn = min_font_px(H)
-    fit = wrap_fit(text, font_path, tx1 - tx0, (y1 - y0 + 1) - 2 * pad)
-    if fit and fit[0] >= mn:
-        return fit, y0, y1, tx0, tx1
-    # widen first (old text may have been narrow), then grow the band step by step
-    tx0, tx1 = margin, W - margin
-    oy0, oy1 = y0, y1
-    limit = int(H * 0.22)
-    while True:
-        fit = wrap_fit(text, font_path, tx1 - tx0, (y1 - y0 + 1) - 2 * pad)
-        if fit and fit[0] >= mn:
-            break
-        if (y1 - y0 + 1) >= limit:
-            fit = wrap_fit(text, font_path, tx1 - tx0, (y1 - y0 + 1) - 2 * pad)   # best we can do
-            break
-        if region == "bottom": y0 = max(0, y0 - 6)
-        else: y1 = min(H - 1, y1 + 6)
-    if fit is None:
-        return None
-    if (y0, y1) != (oy0, oy1):
-        if flags is not None: flags.append("band_grown")
-        if log is not None: log.append(f"new text is longer than the old one: band grown from y{oy0}-{oy1} to y{y0}-{y1} to keep {fit[0]}px text")
-    return fit, y0, y1, tx0, tx1
+def fit_in_band(text, font_path, W, H, y0, y1, x0, x1):
+    """Widen to the margins if necessary, never grow into nearby copy."""
+    pad = max(4, int(H * 0.004))
+    margin = int(W * 0.015)
+    for left, right in ((max(margin, x0), min(W - margin, x1)), (margin, W - margin)):
+        fit = wrap_fit(text, font_path, right - left, y1 - y0 + 1 - 2 * pad)
+        if fit and fit[0] >= min_font_px(H):
+            return fit, left, right
+    return None
+
+
+def room_for_footer(gray, text, font_path, y0, y1, protect):
+    """Only extend over adjacent low-detail rows, never past another text line."""
+    H, W = gray.shape
+    if fit_in_band(text, font_path, W, H, y0, y1, 0, W):
+        return y0
+    floor = footer_limit(H, protect)
+    if floor >= y0:
+        return y0
+    g = gray[floor:y0].astype(int)
+    edges = (np.abs(g[:, 2:] - g[:, :-2]) > 90).sum(axis=1)
+    dense = edges >= max(10, int(W * 0.018))
+    # A dense row or a sustained group of thinner strokes blocks expansion.
+    sustained = np.convolve(edges >= max(8, int(W * 0.01)), [1, 1, 1], "same")[:len(edges)] >= 3
+    blocked = np.where(dense | sustained)[0]
+    if len(blocked):
+        floor += int(blocked[-1]) + 1 + max(2, H // 400)
+    for start in range(y0 - 4, floor - 4, -4):
+        start = max(start, floor)
+        if fit_in_band(text, font_path, W, H, start, y1, 0, W):
+            return start
+    return y0
 
 
 def wrap_fit(text, font_path, max_w, max_h, lo=10, hi=80):
@@ -258,15 +264,24 @@ def run_image(path, text, out_path, opts=None):
     rgb = np.array(im)
     gray = np.array(im.convert("L"))
     H, W = gray.shape
-    band = find_disclaimer_band(gray)
+    protect = opts.get("protect_copy", False)
+    band = find_disclaimer_band(gray, protect)
     if band is None:
-        raise ValueError("no disclaimer text found near the bottom of the image")
+        raise ValueError("No safe small-print block at the bottom. Check the original before retrying.")
     y0, y1 = band
     pad = max(4, int(H * 0.004))
     y0 = max(0, y0 - pad); y1 = min(H - 1, y1 + pad)
     if band_scale != 1.0:
         y0 = max(0, y1 - int((y1 - y0) * band_scale))
         flags.append("band_scaled")
+    y0 = max(y0, footer_limit(H, protect), band[0] - pad)
+    if band_scale == 1 and not protect:
+        start = room_for_footer(gray, text, font_path, y0, y1, protect)
+        if start < y0:
+            flags.append("band_grown")
+            y0 = start
+    if protect:
+        flags.append("copy_protected")
     method, bg, text_color, (x0, x1), row_fill = analyze(rgb, y0, y1)
     log.append(f"band y{y0}-{y1}, text x{x0}-{x1}, detected method={method}, bg={bg}")
     if force != "auto" and force != method:
@@ -299,27 +314,15 @@ def run_image(path, text, out_path, opts=None):
             tint = (255, 255, 255) if frost_white >= 0 else (0, 0, 0)
             frost = Image.blend(blurred, Image.new("RGB", (W, H), tint), abs(frost_white))
             mask = Image.new("L", (W, H), 0)
-            ImageDraw.Draw(mask).rectangle((0, y0, W - 1, H - 1), fill=255)
+            ImageDraw.Draw(mask).rectangle((0, y0, W - 1, y1), fill=255)
             out = Image.composite(frost, out, mask)
             panel_luma = np.array(frost.convert("L"))[y0:y1 + 1].mean()
             text_color, stroke = ((28, 28, 30), 0) if panel_luma > 140 else ((255, 255, 255), max(1, int(H * 0.0012)))
 
-    got = fit_or_grow(text, font_path, W, H, y0, y1, x0, x1, "bottom", log, flags)
+    got = fit_in_band(text, font_path, W, H, y0, y1, x0, x1)
     if got is None:
         raise ValueError("could not fit the disclaimer text into the old text's footprint")
-    fit, ny0, ny1, tx0, tx1 = got
-    if ny0 != y0:
-        # the band grew upward: extend the hide treatment over the new rows the same way
-        grow = Image.fromarray(np.array(out))
-        if method in ("solid", "rowfill"):
-            ImageDraw.Draw(grow).rectangle((0, ny0, W - 1, y0), fill=bg if method == "solid" else tuple(int(v) for v in row_fill[0]))
-        else:
-            blurred = grow.filter(ImageFilter.GaussianBlur(max(6, int(H * 0.012))))
-            tint = (255, 255, 255) if frost_white >= 0 else (0, 0, 0)
-            fr_ = Image.blend(blurred, Image.new("RGB", (W, H), tint), abs(frost_white))
-            m = Image.new("L", (W, H), 0); ImageDraw.Draw(m).rectangle((0, ny0, W - 1, y0), fill=255)
-            grow = Image.composite(fr_, grow, m)
-        out = grow; y0 = ny0
+    fit, tx0, tx1 = got
     max_h = (y1 - y0 + 1) - 2 * pad
     size, font, lines, lh = fit
     d = ImageDraw.Draw(out)

@@ -95,7 +95,7 @@ def text_runs(gray, y0, y1):
     return runs
 
 
-def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, band_scale=1.0):
+def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, band_scale=1.0, protect=False):
     """Sample full-res frames across one presence range; return band geometry and method,
     or a string reason when the text is not a disclaimer, or None when no band was found."""
     samples = sorted(set(int(round(a + (b - a) * t)) for t in (0.1, 0.35, 0.6, 0.9)))
@@ -104,11 +104,11 @@ def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, 
         fr = grab_frame(path, n, W, H)
         gray = np.array(Image.fromarray(fr).convert("L"))
         if region == "top":
-            band = img.find_disclaimer_band(gray[::-1], absorb_short_tail=True)
+            band = img.find_disclaimer_band(gray[::-1], protect)
             if band is not None:
                 band = (H - 1 - band[1], H - 1 - band[0])
         else:
-            band = img.find_disclaimer_band(gray)
+            band = img.find_disclaimer_band(gray, protect)
         if band is None: continue
         rr = text_runs(gray, band[0], band[1])
         # a sampled frame that shows a caption instead of the disclaimer (few, big lines) must not
@@ -122,6 +122,8 @@ def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, 
         m, bg, tc, (x0, x1), _ = img.analyze(fr, y0, y1)
         bands.append((y0, y1)); methods.append(m); bgs.append(bg); xs.append((x0, x1)); texts.append(tc)
         grays.append(gray); frames.append(fr)
+    if strict and len(bands) != len(samples):
+        return "inconsistent small print across the sampled frames"
     if not bands:
         return "caption (no sampled frame shows a block of small text)" if strict else None
     # band = the frames that agree with the median; an outlier (a frame where the layout differs)
@@ -142,6 +144,9 @@ def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, 
         glyph = float(np.median([np.median(r) for r in runs if r]))
         if nlines < 4 or glyph > 0.016 * H:
             return f"caption ({nlines} lines, glyph height {glyph / H * 100:.1f}% of frame)"
+    band_scale = min(1.0, band_scale)
+    if region == "bottom":
+        y0 = max(y0, img.footer_limit(H, protect))
     if band_scale != 1.0:
         if region == "bottom":
             y0 = max(0, y1 - int((y1 - y0) * band_scale))
@@ -188,12 +193,10 @@ def analyze_range(path, a, b, W, H, style, frost, region="bottom", strict=True, 
 def render_text(text, W, H, r, font_path, log=None, flags=None):
     y0, y1, x0, x1 = r["y0"], r["y1"], r["x0"], r["x1"]
     pad = max(4, int(H * 0.004))
-    got = img.fit_or_grow(text, font_path, W, H, y0, y1, x0, x1, r.get("region", "bottom"), log, flags)
+    got = img.fit_in_band(text, font_path, W, H, y0, y1, x0, x1)
     if got is None:
         return None
-    fit, y0, y1, tx0, tx1 = got
-    # the hide step (fill / frosted box) follows the grown band and widened text
-    r["y0"], r["y1"] = y0, y1
+    fit, tx0, tx1 = got
     if (tx0, tx1) != (max(int(W * 0.015), x0), min(W - int(W * 0.015), x1)): r["x0"], r["x1"] = tx0, tx1
     if r.get("method") == "solid" and r.get("card"):
         r["sx0"], r["sx1"] = min(r["sx0"], tx0 - 10), max(r["sx1"], tx1 + 10)
@@ -249,9 +252,12 @@ def run_video(path, text, out_path, opts=None):
     font_path = img.FONT_BOLD if opts.get("bold") else img.FONT_REG
     region_opt = opts.get("region", "auto") or "auto"
     manual = opts.get("ranges") or []
-    insert_opening = opts.get("insert_opening", True)
+    protect = opts.get("protect_copy", False)
+    insert_opening = opts.get("insert_opening", True) and not protect and region_opt != "top"
     opening_seconds = float(opts.get("opening_seconds", 5) or 5)
     log, flags = [], []
+    if protect:
+        flags.append("copy_protected")
     if opts.get("swaps"):
         flags.append("swap_video_unsupported")
         log.append("text swaps are not applied to video yet; only the disclaimer was replaced")
@@ -264,7 +270,7 @@ def run_video(path, text, out_path, opts=None):
         flags.append("manual_ranges")
         log.append("using manually specified ranges")
     else:
-        regions = ("bottom", "top") if region_opt == "auto" else (region_opt,)
+        regions = ("bottom",) if region_opt == "auto" else (region_opt,)
         strips_by_region = {}
         ranges = detect_ranges(path, W, H, regions, keep_strips=strips_by_region)
     log.append(f"{W}x{H} {fps:g}fps {nframes} frames; text detected: "
@@ -327,6 +333,8 @@ def run_video(path, text, out_path, opts=None):
                     else (-100, -100, W + 100, y1 + 2 * feather))
             ImageDraw.Draw(mask).rectangle(rect, fill=255)
             mask = mask.filter(ImageFilter.GaussianBlur(feather))
+            if region == "bottom":
+                mask.paste(0, (0, 0, W, y0))
             mask_path = os.path.join(tmp, f"mask{ri}.png"); mask.save(mask_path)
             inputs.extend(["-i", mask_path]); mk_idx = state["nxt"]; state["nxt"] += 1
             stages.append(
@@ -351,7 +359,7 @@ def run_video(path, text, out_path, opts=None):
 
     for ri, rg in enumerate(ranges):
         region, a, b = rg["region"], rg["a"], rg["b"]
-        r = analyze_range(path, a, b, W, H, style, frost, region, strict=not manual, band_scale=band_scale)
+        r = analyze_range(path, a, b, W, H, style, frost, region, strict=not manual, band_scale=band_scale, protect=protect)
         if r is None:
             rejected.append(dict(region=region, a=a, b=b, reason="could not locate a text band"))
             flags.append("range_unlocated"); continue
@@ -362,6 +370,18 @@ def run_video(path, text, out_path, opts=None):
             if (ta, tb) != (a, b):
                 log.append(f"range {region} {a}-{b}: trimmed to {ta}-{tb} (frames outside hold other text, e.g. a caption)")
                 a, b = ta, tb
+        if not manual:
+            # A short caption can fall between full-resolution samples. Check the
+            # actual overlay area in every decoded frame before applying a range.
+            strip = strips_by_region[region]
+            scale = strip.shape[2] / W
+            offset = H - int(H * STRIP_FRAC) if region == "bottom" else 0
+            start = max(0, int((r["y0"] - offset) * scale) - 2)
+            end = min(strip.shape[1] - 1, int((r["y1"] - offset) * scale) + 2)
+            if any(max(text_runs(frame, start, end), default=0) > max(8, H * scale * 0.024)
+                   for frame in strip[a:b + 1]):
+                rejected.append(dict(region=region, a=a, b=b, reason="possible large caption inside range"))
+                continue
         method = r["method"]
         if force == "solid" and method != "solid":
             method = "solid"; flags.append("forced_method"); r["stroke"] = 0
@@ -376,10 +396,23 @@ def run_video(path, text, out_path, opts=None):
     # No disclaimer on screen during the opening seconds -> add one at the bottom (a fresh
     # frosted panel over the footage), sized like a typical burned-in disclaimer band.
     open_frames = int(round(opening_seconds * fps))
-    if insert_opening and not manual and not any(rg["a"] < open_frames for rg in accepted):
+    if rejected:
+        flags.append("check_skipped")
+    if insert_opening and not manual and not any(rg["a"] < open_frames for rg in ranges):
+        opening = strips_by_region["bottom"][:open_frames]
+        # Check every opening frame, including dark captions missed by bright-only detection.
+        height = int(np.ceil(H * 0.125 * STRIP_W / W))
+        if not len(opening) or any(text_runs(frame, max(0, len(frame)-height), len(frame)-1)
+                                   for frame in opening):
+            flags.append("check_skipped")
+            log.append("Opening contains possible ad copy. No panel inserted.")
+            insert_opening = False
+    else:
+        insert_opening = False
+    if insert_opening:
         a, b = 0, min(nframes - 1, open_frames - 1)
         pad = max(4, int(H * 0.004))
-        y1 = H - 1 - pad; y0 = max(0, y1 - int(H * 0.115 * band_scale))
+        y1 = H - 1 - pad; y0 = max(img.footer_limit(H), y1 - int(H * 0.115 * band_scale))
         x0 = int(W * 0.02); x1 = W - 1 - int(W * 0.02)
         samples = sorted(set(int(round(a + (b - a) * t)) for t in (0.1, 0.5, 0.9)))
         bands_l = [np.array(Image.fromarray(grab_frame(path, n, W, H)).convert("L"))[y0:y1 + 1] for n in samples]
@@ -399,7 +432,7 @@ def run_video(path, text, out_path, opts=None):
     for rj in rejected:
         log.append(f"range {rj['region']} {rj['a']}-{rj['b']}: {rj['reason']}, left untouched")
     if not stages:
-        raise ValueError("every detected text range was rejected; nothing to replace")
+        raise ValueError("No safe disclaimer placement. Check the original. " + (rejected[0]["reason"] if rejected else "Opening left untouched."))
     if len([x for x in accepted if not x.get("inserted")]) > 1: flags.append("multiple_ranges")
     fc = ";".join(stages) + f";{state['cur']}format=yuv420p"
     if os.path.abspath(out_path) == os.path.abspath(path):

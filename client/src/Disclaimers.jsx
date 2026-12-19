@@ -23,6 +23,8 @@ const FLAG_LABELS = {
   swap_unlocated: 'phrase found by OCR but its words could not be located',
   swap_no_font: 'no matching font for the swapped word',
   swap_video_unsupported: 'text swaps are not applied to video yet',
+  copy_protected: 'Ad copy guard applied. Check coverage before approval.',
+  check_skipped: 'Some footage was left untouched. Check disclaimer coverage.',
   swap_not_found: 'phrase not found in this ad — file unchanged',
   inserted_opening: 'no opening disclaimer found, one was added (first 5s)',
   samples_disagree: 'sampled frames disagreed on method',
@@ -143,13 +145,13 @@ function Overrides({ kind, value, onChange }) {
         <input className="settings-input" type="number" step="0.5" min="0" value={value.blur_sigma} onChange={e => set('blur_sigma', e.target.value)} />
       </label>}
       <label>Band size <span className="dz-muted">(1 = old text height)</span>
-        <input className="settings-input" type="number" step="0.05" min="0.5" max="2" value={value.band_scale} onChange={e => set('band_scale', e.target.value)} />
+        <input className="settings-input" type="number" step="0.05" min="0.5" max="1" value={value.band_scale} onChange={e => set('band_scale', e.target.value)} />
       </label>
       <label className="dz-check"><input type="checkbox" checked={!!value.bold} onChange={e => set('bold', e.target.checked)} /> Bold text</label>
       {kind === 'video' && <>
         <label>Region
           <select className="settings-select" value={value.region} onChange={e => set('region', e.target.value)}>
-            <option value="auto">auto (scan both)</option><option value="bottom">bottom only</option><option value="top">top only</option>
+            <option value="auto">auto (bottom)</option><option value="bottom">bottom only</option><option value="top">top only</option>
           </select>
         </label>
         <label className="dz-wide">Manual frame ranges <span className="dz-muted">(one per line, e.g. "0-183" or "top 0-167"; replaces detection)</span>
@@ -175,7 +177,11 @@ export function ItemCard({ job, item, onChanged }) {
   }
   async function act(kind, body) {
     setBusy(kind); setErr('');
-    try { await w(`/jobs/${job.id}/items/${item.idx}/${kind}`, { method: 'POST', body: { ...(body || {}), site: siteLogin() } }); onChanged(); }
+    try {
+      if (body?.overrides?.protect_copy && !((await w('/health')).version >= 6)) {
+        throw new Error('Update the local helper to version 6 to protect ad copy.');
+      }
+      await w(`/jobs/${job.id}/items/${item.idx}/${kind}`, { method: 'POST', body: { ...(body || {}), site: siteLogin() } }); onChanged(); }
     catch (e) { setErr(e.message); } finally { setBusy(''); }
   }
   const res = item.result;
@@ -231,7 +237,16 @@ export function ItemCard({ job, item, onChanged }) {
           <button className="btn btn--sm" disabled={!!busy} onClick={() => act('reject')}>Reject</button>
         </>}
         {['review', 'rejected', 'error', 'approved'].includes(item.status) && (
+          <>
+          {item.overrides?.disclaimer !== false && <button className="btn btn--sm" disabled={!!busy}
+            title="Retry from the original using only small print in the bottom 10%. Skip new opening panels and reset manual placement."
+            onClick={() => {
+              const style = toWorkerOverrides({ ...ov, ranges: '', region: 'auto', band_scale: 1 }, item.kind);
+              setOv(prev => ({ ...prev, ranges: '', region: 'auto', band_scale: 1 }));
+              act('rerender', { overrides: { ...style, protect_copy: true, insert_opening: false } });
+            }}>Covered ad text? Retry</button>}
           <button className="btn btn--sm" onClick={() => setOvOpen(o => !o)}>{ovOpen ? 'Hide overrides' : 'Overrides / re-render'}</button>
+          </>
         )}
         {err && <span className="dz-err">{err}</span>}
       </div>
@@ -288,6 +303,7 @@ export default function Disclaimers() {
         </div>
         <div className={`dz-worker ${online ? 'dz-worker--on' : 'dz-worker--off'}`}>
           <span className="s-dot" /> {online ? `Worker online${health?.ffmpeg ? '' : ' · ffmpeg missing'}${active ? ' · rendering' : ''}${health && !health.library_root_ok ? ' · library root not set' : health?.shared ? ' · synced via Drive' : health ? ' · not synced (Drive folder not found)' : ''}` : 'Worker offline'}
+          {online && health?.version < 6 && <div className="dz-err">Update the helper for ad copy protection. <HelperSetup what="the new detection rules" /></div>}
           {!online && <div className="dz-muted dz-small" style={{ maxWidth: 520 }}><HelperSetup what="Disclaimers" /> Then <button className="dz-link" onClick={() => void refreshState()}>retry</button>.</div>}
         </div>
       </div>

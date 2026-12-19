@@ -28,7 +28,7 @@ import disclaimer_video as dvid
 import library_helper
 import edits_routes
 
-VERSION = 5   # 5: Video Edits routes
+VERSION = 6   # guarded disclaimer placement and copy-protection retries
 PORT = int(os.environ.get("SC_DISCLAIMER_PORT") or 43128)
 LIBRARY_PORT = int(os.environ.get("SC_LIBRARY_PORT") or 43127)     # creative library for Ads Tracking / Relaunch; 0 = off
 ORIGINS = ["https://scalecases-client.onrender.com", "http://localhost:5173", "http://127.0.0.1:5173"]
