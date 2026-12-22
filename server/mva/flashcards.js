@@ -1,3 +1,4 @@
+import {californiaReport} from './california.js';
 import {report as leadReport} from './leadSnapshots.js';
 import {researchFinding} from './leadResearch.js';
 import path from 'node:path';
@@ -84,6 +85,11 @@ export function deck(doc,answers,calls,now,study={}){
 }
 
 export function installCards(router,root,clock){
+  router.get('/california-study',(_req,res)=>{
+    const doc=readJson(path.join(root(),'dashboard.json'));
+    if(!doc?.stateTotals?.campaigns)return res.status(503).json({pending:true});
+    return res.set('Cache-Control','no-store').json(californiaReport(root(),doc));
+  });
   router.get('/lead-snapshots',(req,res)=>res.set('Cache-Control','no-store').json(leadReport(root(),clock(),req.query)));
   function handle(req,res){
     res.set('Cache-Control','no-store');

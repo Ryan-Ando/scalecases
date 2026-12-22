@@ -1,3 +1,4 @@
+import {captureCalifornia} from './california.js';
 import {afterReview} from './leadSnapshots.js';
 import { nativeLeads, reportStatus } from './nativeLeads.js';
 import { health } from './health.js';
@@ -223,7 +224,11 @@ export async function runRefresh({ now = new Date(), metaClient, hyrosClient, ac
     if (afterPublish && !hyrosError && dashboard.attribution?.mode==='native') {
       await afterPublish(root,dashboard);
     }
-    if(!metaClient && !hyrosClient && !dir) afterReview(root);
+    if(!metaClient && !hyrosClient && !dir){
+      afterReview(root);
+      try { await captureCalifornia(root,dashboard,native,meta,client); }
+      catch { console.warn('[mva] optional California breakdown unavailable'); }
+    }
     pruneOlderThan(path.join(root, 'snapshots'), 8 * 24 * 3600 * 1000, now.getTime());
     const status = {
       ok: true, at: now.toISOString(), calls: { meta: client.calls ? client.calls() : meta.calls, hyros: hyrosCalls },

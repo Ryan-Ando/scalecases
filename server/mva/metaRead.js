@@ -176,7 +176,7 @@ function insightsUrl(account, token, level, windows) {
 
 function activeAdsUrl(account, token) {
   const params = new URLSearchParams({
-    fields: 'id,name,effective_status,adset_id,campaign_id,created_time,creative{thumbnail_url}',
+    fields: 'id,name,effective_status,adset_id,campaign_id,created_time,creative{thumbnail_url,effective_object_story_id}',
     filtering: ACTIVE_FILTER,
     access_token: token,
     limit: PAGE_LIMIT,
@@ -343,7 +343,7 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
       const localAds = activeAds.map(row => ({
         id: row.id, name: row.name, status: row.effective_status, adsetId: row.adset_id,
         campaignId: row.campaign_id, createdTime: row.created_time || null,
-        thumbnailUrl: row.creative?.thumbnail_url || null, metrics: {}, accountId: account,
+        post: row.creative?.effective_object_story_id || null, thumbnailUrl: row.creative?.thumbnail_url || null, metrics: {}, accountId: account,
       }));
       const localAdsets = adsetRows.filter(row => row.effective_status === 'ACTIVE').map(row => ({
         id: row.id, name: row.name, status: row.effective_status, campaignId: row.campaign_id, createdTime: row.created_time || null, metrics: {}, accountId: account,
@@ -380,4 +380,19 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
   const detail = Object.entries(used).map(([id, count]) => `${id}=${count}`).join(' ');
   console.log(`[mva] meta calls total=${client.calls?.() ?? 0}${detail ? ` ${detail}` : ''}`);
   return { campaigns, adsets, ads, unavailable, partial: null, succeeded, accountCounts, calls: client.calls() };
+}
+
+export async function californiaRows(client,campaigns,window){
+  const rows=[];
+  for(const account of new Set(campaigns.map(c=>c.accountId))){
+    const ids=campaigns.filter(c=>c.accountId===account).map(c=>c.id);
+    const params=new URLSearchParams({level:'adset',fields:'adset_id,campaign_id,spend,actions',
+      filtering:JSON.stringify([{field:'campaign.id',operator:'IN',value:ids}]),
+      time_range:JSON.stringify({since:window.start,until:window.end}),
+      access_token:readToken(),limit:PAGE_LIMIT});
+    const response=await client.get(FB_API+'/'+account+'/insights?'+params,account);
+    if(response.paging?.next||!Array.isArray(response.data))throw Error('Partial study');
+    rows.push(...response.data.filter(r=>ids.includes(r.campaign_id)&&Number(r.spend)>0));
+  }
+  return rows;
 }

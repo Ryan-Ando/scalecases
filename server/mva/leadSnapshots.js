@@ -202,7 +202,7 @@ export async function reconcile(root,now,client=hyros()){
   save(root,'sync',{at:now,day:today,seen});
 }
 
-function allEvents(root,now){
+export function allEvents(root,now){
   const years=new Set([year(now),year(now-90*day)]);
   return [...years].flatMap(y=>Object.values(read(root,'events-'+y)));
 }
