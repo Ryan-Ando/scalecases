@@ -1,4 +1,4 @@
-import { enabledAdsetIds } from '../adDelivery.js';
+import { enabledAdsetIds, deliveryFilter } from '../adDelivery.js';
 import { isLaw } from '../niche.js';
 import { Router } from 'express';
 import fetch from 'node-fetch';
@@ -877,10 +877,12 @@ router.get('/adsets', async (req, res) => {
     // Fast path: budget / status data only — no insights fetch, no per-row extractResults.
     // Used by the Spend Sheet Live Daily Budget cards which don't need spend/CPM/etc.
     if (wantMetadataOnly) {
-      const payload = await dedupInflight(cacheKey, async () => {
-      const stampBefore = errStamp();
+      if (includeAdDelivery) listParams.filtering = deliveryFilter('adsets', campaign_id);
+      const payload = await dedupInflight(cacheKey, async function refreshMetadata() {
       const adsets = await fetchFromAllAccounts('adsets', listParams);
-      const childAds = includeAdDelivery ? await fetchFromAllAccounts('ads', { fields: 'id,adset_id,status,effective_status' }) : [];
+      const childAds = includeAdDelivery && adsets.length ? await fetchFromAllAccounts('ads', {
+        fields: 'id,adset_id,status,effective_status', filtering: deliveryFilter('ads', campaign_id),
+      }) : [];
       const enabledIds = enabledAdsetIds(childAds);
       const seen = new Set();
       const mapped = adsets.filter(a => { if (seen.has(a.id)) return false; seen.add(a.id); return true; })
@@ -902,7 +904,12 @@ router.get('/adsets', async (req, res) => {
         }));
       // Whop campaigns' real budgets (beta ad_campaigns/ad_groups endpoints)
       mapped.push(...await whopLiveBudgetAdsets());
-      return cachePartialAware(cacheKey, mapped, errStamp() !== stampBefore || !!childAds.failedAccounts?.length || !!adsets.failedAccounts?.length);
+      const failed = [...new Set([...(adsets.failedAccounts || []), ...(childAds.failedAccounts || [])])];
+      if (failed.length) {
+        mapped.failedAccounts = failed;
+        if (includeAdDelivery) scheduleRewarm(cacheKey, refreshMetadata);
+      }
+      return cachePartialAware(cacheKey, mapped, failed.length > 0);
       });
       return sendCachedPayload(res, payload);
     }

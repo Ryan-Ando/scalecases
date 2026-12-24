@@ -290,14 +290,18 @@ export default function SpendSheet() {
       const res  = await fetch(`${BASE}/api/facebook/adsets?${qs}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || res.statusText);
-      if (res.headers.get('X-FB-Failed-Accounts') || res.headers.get('X-Stale-Minutes')) {
-        setBudgetError('Facebook data is incomplete or stale. Refresh to get live adset counts.');
+      const age = res.headers.get('X-Stale-Minutes');
+      if (age !== null) {
+        setBudgetError(`Showing the last complete budget from ${age} min ago. Meta refresh pending.`);
+      } else if (res.headers.get('X-FB-Failed-Accounts')) {
+        setBudgetError('Some Meta accounts did not load. Partial totals hidden. Retrying automatically.');
+        return;
       }
       setAdsets(data);
       setAdsetsLoaded(true);
     } catch (e) {
       console.warn('Adset budget fetch failed:', e.message);
-      setBudgetError(e.message);
+      setBudgetError(`Budget refresh failed. ${e.message}`);
     } finally {
       setLoadingBudget(false);
     }
@@ -307,6 +311,12 @@ export default function SpendSheet() {
     loadFromDB().finally(() => setLoading(false));
     fetchAdsets();
   }, []);
+
+  useEffect(() => {
+    if (!budgetError || loadingBudget) return;
+    const timer = setTimeout(() => fetchAdsets(), 5 * 60_000);
+    return () => clearTimeout(timer);
+  }, [budgetError, loadingBudget]);
 
   // ── Pacing functions ────────────────────────────────────────────────────────
   function updatePacing(st, field, value) {
@@ -740,7 +750,7 @@ export default function SpendSheet() {
         )}
         {budgetError && (
           <div style={{ fontSize: 12, color: '#fb9292', padding: '8px 12px', background: 'rgba(220,38,38,0.06)', border: '1px solid #dc2626', borderRadius: 6 }}>
-            Fetch failed: {budgetError}
+            {budgetError}
           </div>
         )}
         {!loadingBudget && !budgetError && budgetStates.length === 0 && (

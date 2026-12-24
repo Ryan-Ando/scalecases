@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { countLiveAdsets, countLiveAdsetsByType } from '../../client/src/liveAdsets.js';
-import { enabledAdsetIds } from '../adDelivery.js';
+import { enabledAdsetIds, deliveryFilter } from '../adDelivery.js';
+
+test('budget queries exclude paused history and keep review ads and campaign scope', () => {
+  for (const edge of ['adsets', 'ads']) {
+    const [status, campaign] = JSON.parse(deliveryFilter(edge, '123'));
+    assert.deepEqual(campaign, { field: 'campaign.id', operator: 'EQUAL', value: '123' });
+    assert.equal(status.field, 'effective_status');
+    assert.ok(status.value.includes('ACTIVE'));
+    assert.ok(!status.value.some(s => /PAUSED|ARCHIVED|DELETED/.test(s)));
+    assert.equal(status.value.includes('PENDING_REVIEW'), edge === 'ads');
+  }
+});
 
 test('all-off and empty adsets are excluded; one enabled child qualifies only its parent', () => {
   const enabled = enabledAdsetIds([
