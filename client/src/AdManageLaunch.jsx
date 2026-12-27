@@ -45,6 +45,7 @@ const fileName = f => f.relativePath.split('/').pop();
 // One new ad set per checked ad, in the checked campaign, using the state's AdManage copy template.
 export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick, groups, library }) {
   const group = `${brand} ${state}`;
+  const [refreshCount, setRefreshCount] = useState(0);
   const [setup, setSetup] = useState(null);
   const [error, setError] = useState('');
   const [campaignId, setCampaignId] = useState(() => savedCampaigns()[group] || '');
@@ -57,11 +58,11 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
 
   useEffect(() => {
     let live = true;
-    api(`/setup?brand=${encodeURIComponent(brand)}&state=${encodeURIComponent(state)}`)
+    api(`/setup?brand=${encodeURIComponent(brand)}&state=${encodeURIComponent(state)}${refreshCount ? "&refresh=1" : ""}`)
       .then(d => { if (!live) return; setSetup(d); setTemplateId(''); })
       .catch(e => live && setError(e.message));
     return () => { live = false; };
-  }, [brand, state]);
+  }, [brand, state, refreshCount]);
 
   const byKey = useMemo(() => new Map(groups.map(g => [g.key, g])), [groups]);
   // States with their own disclaimer have state versions in the library; the rest use the default
@@ -256,12 +257,17 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   }
 
   const box = { fontSize: 12, padding: '10px 14px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 10 };
-  if (error) return <div style={{ ...box, color: '#fb9292' }}>AdManage: {error}</div>;
+  const refreshButton = <button className="btn btn--sm" disabled={busy} onClick={() => {
+    setError('');
+    setSetup(null);
+    setRefreshCount(n => n + 1);
+  }}>Refresh campaigns</button>;
+  if (error) return <div style={{ ...box, color: '#fb9292' }}>AdManage: {error} {refreshButton}</div>;
   if (!setup) return <div style={{ ...box, color: 'var(--text-muted)' }}>Loading AdManage campaigns for {group}…</div>;
 
   return (
     <div style={box}>
-      <div style={{ fontWeight: 700, marginBottom: 6 }}>AdManage draft — 1 ad per new ad set</div>
+      <div style={{ fontWeight: 700, marginBottom: 6 }}>AdManage draft — 1 ad per new ad set {refreshButton}</div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', marginBottom: 8 }}>
         {liveCampaigns.length === 0 && <span style={{ color: 'var(--text-muted)' }}>No active {group} campaigns in AdManage.</span>}
         {liveCampaigns.map(c => (

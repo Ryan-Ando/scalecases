@@ -51,17 +51,25 @@ async function am(path, { method = 'GET', body } = {}) {
 
 let cache = { at: 0, accounts: null, campaigns: null, templates: null };
 let loading = null;   // the Relaunch tab asks for every state at once; share one load
+let forcedLoad = null;
 function directory(force) {
-  if (!force && cache.accounts && Date.now() - cache.at < 5 * 60_000) return Promise.resolve(cache);
+  if (forcedLoad) return forcedLoad;
+  if (force) {
+    // Finish an older cached read first so it cannot overwrite the refreshed list.
+    forcedLoad = Promise.resolve(loading).catch(() => {}).then(() => loadDirectory(true))
+      .finally(() => { forcedLoad = null; });
+    return forcedLoad;
+  }
+  if (cache.accounts && Date.now() - cache.at < 5 * 60_000) return Promise.resolve(cache);
   if (!loading) loading = loadDirectory().finally(() => { loading = null; });
   return loading;
 }
-async function loadDirectory() {
+async function loadDirectory(refresh = false) {
   const accounts = await metaAccounts(am);
   const campaigns = [];
   for (const a of accounts) {
     for (let page = 1; page < 20; page++) {
-      const r = await am(`/v1/campaigns?accountId=${a.accountId}&platform=facebook&limit=100&page=${page}`);
+      const r = await am(`/v1/campaigns?accountId=${a.accountId}&platform=facebook&limit=100&page=${page}${refresh && page === 1 ? "&refresh=true" : ""}`);
       const rows = r.data || [];
       campaigns.push(...rows.filter(c => inScope(a.accountId, c.campaignName)).map(c => ({ ...c, accountName: a.accountName, workspaceId: a.workspaceId })));
       if (rows.length < 100) break;
