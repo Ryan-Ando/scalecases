@@ -1,3 +1,4 @@
+import { selectCopy } from './adCopy.js';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { LOCAL_LIBRARY_URL, refreshLibrary } from './useCreativeLibrary.js';
 import { creativeKey } from './creativeMatching.js';
@@ -47,7 +48,7 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   const [setup, setSetup] = useState(null);
   const [error, setError] = useState('');
   const [campaignId, setCampaignId] = useState(() => savedCampaigns()[group] || '');
-  const [templateId, setTemplateId] = useState('');
+  const [chosenId, setTemplateId] = useState('');
   const [fileChoice, setFileChoice] = useState({});   // ad name → library file id
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,7 +58,7 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   useEffect(() => {
     let live = true;
     api(`/setup?brand=${encodeURIComponent(brand)}&state=${encodeURIComponent(state)}`)
-      .then(d => { if (!live) return; setSetup(d); setTemplateId(t => t || d.templates[0]?.id || ''); })
+      .then(d => { if (!live) return; setSetup(d); setTemplateId(''); })
       .catch(e => live && setError(e.message));
     return () => { live = false; };
   }, [brand, state]);
@@ -189,7 +190,8 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   // Campaigns that are off aren't offered
   const liveCampaigns = (setup?.campaigns || []).filter(c => c.status === 'ACTIVE');
   const campaign = liveCampaigns.find(c => c.campaignId === campaignId);
-  const template = setup?.templates.find(t => t.id === templateId);
+  const template = selectCopy(setup?.templates || [], campaign, chosenId);
+  const templateId = template?.id || '';
   const prepPending = rows.some(r => prepState(r.name) === 'pending');
   const ready = campaign && template && rows.length && rows.every(r => !r.problem) && library.connected && !busy && needsPrep.length === 0 && !prepPending;
   const matches = query.trim().length < 2 ? [] : groups
@@ -198,6 +200,7 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   function chooseCampaign(id) {
     const next = id === campaignId ? '' : id;
     setCampaignId(next);
+    setTemplateId('');
     try { localStorage.setItem(CAMPAIGN_KEY, JSON.stringify({ ...savedCampaigns(), [group]: next })); } catch { /* storage blocked */ }
   }
   const note = line => setLog(l => [...l, line]);
@@ -208,7 +211,7 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
     const ads = rows.map(r => ({ pick: r.name, adName: r.file.name, file: r.file, prep: swapped(r) }));
     const ok = window.confirm(
       `Save ${ads.length} ad${ads.length > 1 ? 's' : ''} as an AdManage draft for "${campaign.name}" (${campaign.accountName})?\n\n` +
-      `Each gets its own new empty ad set (copied from the campaign's newest active ad set) right away, with the "${template.name}" copy. ` +
+      `Each gets its own new empty ad set (copied from the campaign's newest active ad set) right away, with the "${template.name}" copy from ${template.businessId}. ` +
       `The ads only go to Facebook when you launch the draft in AdManage.\n\n` +
       ads.map(a => { const r = rows.find(x => x.name === a.pick); return `• ${a.file.name} (${r.stateVersion ? `${state} disclaimer` : 'default disclaimer'}${a.prep ? ', text swapped' : ''})`; }).join('\n'));
     if (!ok) return;
@@ -272,12 +275,13 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
       <div style={{ marginBottom: 8 }}>
         Copy template:{' '}
         {setup.templates.length === 0 ? <span style={{ color: '#fb9292' }}>no "{group}" template in AdManage</span>
-          : setup.templates.length === 1 ? <strong>{setup.templates[0].name}</strong>
-          : <select value={templateId} onChange={e => setTemplateId(e.target.value)}>
+          : setup.templates.length === 1 && template ? <strong>{setup.templates[0].name}</strong>
+          : <select disabled={!campaign || busy} value={templateId} onChange={e => setTemplateId(e.target.value)}>
+              <option disabled value="">{campaign ? 'Choose a template' : 'Select a campaign first'}</option>
               {setup.templates.map(t => <option key={t.id} value={t.id}>{t.name} ({t.businessId})</option>)}
             </select>}
         {campaign && template && template.businessId !== campaign.accountId &&
-          <span style={{ color: 'var(--text-muted)' }}> · template was saved under another ad account; its copy is still used</span>}
+          <span style={{ color: 'var(--text-muted)' }}> · using copy and destination link from another account</span>}
       </div>
 
       {rows.length === 0 && <div style={{ color: 'var(--text-muted)', marginBottom: 6 }}>Check ads in the table below, or add any creative:</div>}

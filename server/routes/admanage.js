@@ -182,7 +182,15 @@ router.post('/draft', async (req, res) => {
     const d = await directory();
     const account = d.accounts.find(a => a.accountId === accountId);
     if (!account) throw new Error(`ad account ${accountId} is not connected in AdManage`);
-    const template = (await am(`/v1/templates/ad-copy/${templateId}?businessId=${encodeURIComponent(accountId)}`)).data;
+    const campaign = d.campaigns.find(c => c.campaignId === campaignId && c.accountId === accountId);
+    if (!campaign) throw new Error('Campaign unavailable for this account. Refresh Relaunch.');
+    const copy = d.templates.find(t => t.id === templateId);
+    if (!copy?.businessId || !templateKey(copy.name) || templateKey(copy.name) !== templateKey(campaign.campaignName))
+      throw new Error('Copy template unavailable for this brand and state. Refresh Relaunch.');
+    // AdManage scopes the template lookup to its owner, even when reusing copy elsewhere.
+    const template = (await am(`/v1/templates/ad-copy/${encodeURIComponent(copy.id)}?businessId=${encodeURIComponent(copy.businessId)}`)).data;
+    if (template?.id !== copy.id || template.businessId !== copy.businessId || templateKey(template.name) !== templateKey(copy.name))
+      throw new Error('The copy template changed. Refresh Relaunch before continuing.');
     const defaults = (await am(`/v1/launch-defaults?accountId=${accountId}`)).data?.defaults || {};
     if (!defaults.page) throw new Error(`no Facebook page saved in AdManage for ${account.accountName}`);
     const source = await sourceAdSet(accountId, campaignId);
