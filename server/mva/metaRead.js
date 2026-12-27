@@ -1,3 +1,4 @@
+import { scopedRows } from '../campaignScope.js';
 import { customConversionCounts, resultIndicator } from './fbcc.js';
 
 const FB_API = 'https://graph.facebook.com/v19.0';
@@ -6,7 +7,7 @@ const GAP_MS = 1000;
 const PAGE_LIMIT = '500';
 const ID_BATCH = 50;
 // A filtered active account is about 5 calls. 10 leaves one extra insights page and one extra id batch.
-// Three accounts at that budget stay under the 40-call cycle ceiling.
+// Four accounts at that budget fit the 40-call cycle ceiling.
 export const PER_ACCOUNT_BUDGET = 10;
 export const GLOBAL_CALL_CAP = 40;
 const ACTIVE_FILTER = JSON.stringify([{ field: 'effective_status', operator: 'IN', value: ['ACTIVE'] }]);
@@ -176,7 +177,7 @@ function insightsUrl(account, token, level, windows) {
 
 function activeAdsUrl(account, token) {
   const params = new URLSearchParams({
-    fields: 'id,name,effective_status,adset_id,campaign_id,created_time,creative{thumbnail_url,effective_object_story_id}',
+    fields: 'id,name,effective_status,adset_id,campaign_id,campaign{name},created_time,creative{thumbnail_url,effective_object_story_id}',
     filtering: ACTIVE_FILTER,
     access_token: token,
     limit: PAGE_LIMIT,
@@ -260,7 +261,7 @@ export async function pullTotals({ client, accounts, windows, token = readToken(
     try {
       const rows = await client.paged(totalsUrl(account, token, 'campaign', picked, withConversions), account);
       const byId = new Map();
-      for (const row of rows) {
+      for (const row of scopedRows(account, rows)) {
         const key = windowKey(row, picked);
         if (!key || !row.campaign_id) continue;
         if (!byId.has(row.campaign_id)) {
@@ -277,7 +278,7 @@ export async function pullTotals({ client, accounts, windows, token = readToken(
         ? await client.paged(totalsUrl(account, token, 'adset', { d30: picked.d30 }), account)
         : [];
       const seen = new Set();
-      for (const row of indexRows) {
+      for (const row of scopedRows(account, indexRows)) {
         if (!row.adset_id || seen.has(row.adset_id)) continue;
         seen.add(row.adset_id);
         adsets.push({ id: row.adset_id, campaignId: row.campaign_id || '', accountId: account });
@@ -308,7 +309,7 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
   for (const account of accounts) {
     try {
       const adEdge = await client.paged(activeAdsUrl(account, token), account);
-      const activeAds = adEdge.filter(row => row && row.effective_status === 'ACTIVE');
+      const activeAds = scopedRows(account, adEdge).filter(row => row && row.effective_status === 'ACTIVE');
       const adInsights = activeAds.length ? await insightRows(client, account, token, 'ad', windows) : [];
       // The extra ranges are batched with the existing ad set read. They let
       // the learning lab measure incremental spend across Pacific midnight.
@@ -320,14 +321,14 @@ export async function pullMeta({ client, accounts, windows, token = readToken() 
       const adsetInsights = activeAds.length ? await insightRows(client, account, token, 'adset', setWindows) : [];
       const localAdMetrics = new Map();
       const localAdsetMetrics = new Map();
-      for (const row of adInsights) {
+      for (const row of scopedRows(account, adInsights)) {
         const key = windowKey(row, windows);
         if (!key || !row.ad_id) continue;
         if (!localAdMetrics.has(row.ad_id)) localAdMetrics.set(row.ad_id, {});
         localAdMetrics.get(row.ad_id)[key] = insightMetrics(row);
       }
       const localFbcc = new Map();
-      for (const row of adsetInsights) {
+      for (const row of scopedRows(account, adsetInsights)) {
         const key = windowKey(row, setWindows);
         if (!key || !row.adset_id) continue;
         if (!localAdsetMetrics.has(row.adset_id)) localAdsetMetrics.set(row.adset_id, {});

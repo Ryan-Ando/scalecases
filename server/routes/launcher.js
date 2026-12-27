@@ -1,3 +1,4 @@
+import { inScope } from '../campaignScope.js';
 // Read-only campaign/adset listing endpoints used by State Variations.
 // All write operations (create adset/creative/ad, upload media) were removed
 // to keep the app strictly within the ads_read OAuth scope.
@@ -27,7 +28,7 @@ async function fetchCampaignsForAccount(account) {
     url = json.paging?.next || null;
   }
   return all
-    .filter(c => c.status === 'ACTIVE')
+    .filter(c => c.status === 'ACTIVE' && inScope(account, c.name))
     .map(c => ({ id: c.id, name: c.name, status: c.status, objective: c.objective, account_id: account }));
 }
 

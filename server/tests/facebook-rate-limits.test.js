@@ -1,3 +1,4 @@
+import { isMixed, scopedRows } from '../campaignScope.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -84,7 +85,7 @@ test('an app cooldown encountered during pagination is not retried as a transien
   let calls = 0, retries = 0;
   const message = '[act_758516163121709] APP-WIDE rate-limit cooldown (15m left) ? call skipped';
   const ctx = vm.createContext({
-    URLSearchParams, FB_API: 'https://example.invalid', INSIGHTS_FIELDS: 'spend',
+    isMixed, scopedRows, URLSearchParams, FB_API: 'https://example.invalid', INSIGHTS_FIELDS: 'spend',
     FB_INSIGHTS_PAGE_SIZE: 500, tokenFor: () => 'test',
     assertAccountAvailable: () => {},
     fbFetch: async () => { calls++; throw Error(message); },

@@ -1,3 +1,4 @@
+import { inScope, isMixed, scopedRows } from '../campaignScope.js';
 import { enabledAdsetIds, deliveryFilter } from '../adDelivery.js';
 import { isLaw } from '../niche.js';
 import { Router } from 'express';
@@ -124,7 +125,7 @@ function rangeContainsBlacklist(since, until) {
 // FB's throttle. Warm cache across restarts is the single biggest call saver.
 const _cache = new Map();
 const CACHE_TTL = 2 * 60 * 60 * 1000;
-const CACHE_FILE = path.join(process.env.DATA_DIR || './data', 'fb-cache.json');
+const CACHE_FILE = path.join(process.env.DATA_DIR || './data', adAccounts().some(isMixed) ? 'fb-cache-lss-v1.json' : 'fb-cache.json');
 
 try {
   const saved = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
@@ -653,6 +654,7 @@ async function fetchInsightsForAccount(account, level, datePreset, filters = {},
     params.set('date_preset', datePreset || 'last_30d');
   }
 
+  if (isMixed(account) && level !== 'campaign') params.set('fields', params.get('fields') + ',campaign_name');
   if (filters.campaign_id) params.set('filtering', JSON.stringify([{ field: 'campaign.id', operator: 'EQUAL', value: filters.campaign_id }]));
   if (filters.adset_id) params.set('filtering', JSON.stringify([{ field: 'adset.id', operator: 'EQUAL', value: filters.adset_id }]));
 
@@ -670,7 +672,7 @@ async function fetchInsightsForAccount(account, level, datePreset, filters = {},
         captureRateLimit(account, res.headers, src);
         const json = await res.json();
         if (json.error) { _stats.errors++; throw fbError(account, json.error); }
-        all.push(...(json.data || []));
+        all.push(...scopedRows(account, json.data || []));
         url = json.paging?.next || null;
       }
       recordCall(account, 'insights', pages);
@@ -748,7 +750,7 @@ async function fetchFromAllAccounts(path, queryParams) {
           captureRateLimit(account, res.headers, src);
           const json = await res.json();
           if (json.error) { _stats.errors++; throw fbError(account, json.error); }
-          all.push(...(json.data || []));
+          all.push(...scopedRows(account, json.data || [], path));
           url = json.paging?.next || null;
         }
         recordCall(account, path, pages);
@@ -881,7 +883,7 @@ router.get('/adsets', async (req, res) => {
       const payload = await dedupInflight(cacheKey, async function refreshMetadata() {
       const adsets = await fetchFromAllAccounts('adsets', listParams);
       const childAds = includeAdDelivery && adsets.length ? await fetchFromAllAccounts('ads', {
-        fields: 'id,adset_id,status,effective_status', filtering: deliveryFilter('ads', campaign_id),
+        fields: 'id,adset_id,status,effective_status,campaign{name}', filtering: deliveryFilter('ads', campaign_id),
       }) : [];
       const enabledIds = enabledAdsetIds(childAds);
       const seen = new Set();
@@ -1116,7 +1118,7 @@ async function fetchDailyInsights({ level, datePreset, start, end, date, adIdLis
   const dailySources = accounts.map((a, i) => spreadSource(bot ? 'bot' : getReadTokenSource(), i));
   const settled = await Promise.allSettled(accounts.map((account, idx) => withAltRetry(account, dailySources[idx], async dailySource => {
     assertAccountAvailable(account, dailySource);
-    const params = new URLSearchParams({ level, fields, time_increment: 1, access_token: tokenFor(dailySource), limit: FB_INSIGHTS_PAGE_SIZE });
+    const params = new URLSearchParams({ level, fields: spendOnly && isMixed(account) ? fields + ',campaign_name' : fields, time_increment: 1, access_token: tokenFor(dailySource), limit: FB_INSIGHTS_PAGE_SIZE });
     if (start && end)   params.set('time_range', JSON.stringify({ since: start, until: end }));
     else if (date)      params.set('time_range', JSON.stringify({ since: date, until: date }));
     else                params.set('date_preset', datePreset || 'last_30d');
@@ -1136,7 +1138,7 @@ async function fetchDailyInsights({ level, datePreset, start, end, date, adIdLis
           captureRateLimit(account, r.headers, dailySource);
           const json = await r.json();
           if (json.error) { _stats.errors++; throw fbError(account, json.error); }
-          rows.push(...(json.data || []).map(x => ({ ...x, account })));
+          rows.push(...scopedRows(account, json.data || []).map(x => ({ ...x, account })));
           url = json.paging?.next || null;
         }
         recordCall(account, `daily/${level}`, pages);
@@ -1502,7 +1504,7 @@ router.get('/structure', async (req, res) => {
           captureRateLimit(account, r.headers, src);
           const json = await r.json();
           if (json.error) throw new Error(json.error.message);
-          ads.push(...(json.data || []));
+          ads.push(...scopedRows(account, json.data || []));
           url = json.paging?.next || null;
         }
         allAds.push(...ads);
@@ -1635,7 +1637,7 @@ router.get('/debug/state-deep', async (req, res) => {
           captureRateLimit(account, r.headers, levelSource);
           const j = await r.json();
           if (j.error) throw new Error(`[${account}] ${j.error.message}`);
-          out.push(...(j.data || []));
+          out.push(...scopedRows(account, j.data || []));
           url = j.paging?.next || null;
         }
       }
@@ -1719,7 +1721,7 @@ async function fetchWindowAdsetInsights({ start, end }) {
           captureRateLimit(account, r.headers, windowSource);
           const json = await r.json();
           if (json.error) { _stats.errors++; throw fbError(account, json.error); }
-          rows.push(...(json.data || []).map(x => ({ ...x, account })));
+          rows.push(...scopedRows(account, json.data || []).map(x => ({ ...x, account })));
           url = json.paging?.next || null;
         }
         recordCall(account, 'window/adset', pages);

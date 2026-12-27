@@ -1,3 +1,4 @@
+import { inScope } from '../campaignScope.js';
 // AdManage launcher for the Relaunch tab: one new ad set per ad, copied from the newest
 // active ad set of the chosen campaign, with that state's AdManage ad copy template. The ads are
 // saved as an AdManage draft; nothing reaches Facebook until the draft is launched in AdManage.
@@ -62,7 +63,7 @@ async function loadDirectory() {
     for (let page = 1; page < 20; page++) {
       const r = await am(`/v1/campaigns?accountId=${a.accountId}&platform=facebook&limit=100&page=${page}`);
       const rows = r.data || [];
-      campaigns.push(...rows.map(c => ({ ...c, accountName: a.accountName, workspaceId: a.workspaceId })));
+      campaigns.push(...rows.filter(c => inScope(a.accountId, c.campaignName)).map(c => ({ ...c, accountName: a.accountName, workspaceId: a.workspaceId })));
       if (rows.length < 100) break;
     }
   }

@@ -1,3 +1,4 @@
+import { inScope, mixedAccount } from '../campaignScope.js';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {createHyrosClient} from './hyrosRead.js';
@@ -5,7 +6,7 @@ import {stateFromStage} from './stateTotals.js';
 import {isoDatePT} from './time.js';
 import {readJson,writeJson} from './store.js';
 
-const accounts = new Set(['1125965718442560','398928359758242','758516163121709']);
+const accounts = new Set([mixedAccount,'1125965718442560','398928359758242','758516163121709']);
 const hash = text => createHash('sha256').update(text).digest('hex');
 
 
@@ -22,6 +23,7 @@ export function conversions(profile) {
     if (!Number.isFinite(e.ms)) throw Error('Missing event time');
     if (e.type==='sl') {
       const ad=e.ad?.adSourceId;
+      if (!inScope(e.adAccount?.adSourceId,e.campaign?.name)) { owner=null; continue; }
       if (!accounts.has(String(e.adAccount?.adSourceId))) continue;
       if (typeof ad!=='string' || !/^\d+$/.test(ad)) { owner=null; continue; }
       const key=e.ms+'/'+ad;

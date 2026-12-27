@@ -1,3 +1,4 @@
+import { scopedRows } from '../campaignScope.js';
 import { Router } from 'express';
 import fetch from 'node-fetch';
 import { google } from 'googleapis';
@@ -328,7 +329,7 @@ async function getAllAccountAdsets() {
         const r    = await fetch(url);
         const data = await r.json();
         if (data.error) { console.warn('FB getAllAdsets error:', data.error.message); break; }
-        for (const d of data.data || []) {
+        for (const d of scopedRows(account, data.data || [])) {
           // CBO campaigns store budget at campaign level; adset-level budget is 0 in that case
           const adsetBudget    = d.daily_budget    ? d.daily_budget / 100
                                : d.lifetime_budget ? d.lifetime_budget / 100 : 0;
@@ -2229,7 +2230,7 @@ async function fetchFbLeadsForRange(since, until) {
     while (url) {
       const j = await fetch(url).then(r => r.json());
       if (j.error) throw new Error(`FB API: ${j.error.message}`);
-      for (const row of (j.data || [])) {
+      for (const row of scopedRows(account, j.data || [])) {
         campaigns[row.campaign_name] = (campaigns[row.campaign_name] || 0) + extractLeadCount(row.actions || []);
         // Accumulate raw actions for debug
         if (!rawActions[row.campaign_name]) rawActions[row.campaign_name] = [];
@@ -2248,7 +2249,7 @@ async function fetchFbLeadsForRange(since, until) {
     while (url) {
       const j = await fetch(url).then(r => r.json());
       if (j.error) throw new Error(`FB API: ${j.error.message}`);
-      for (const row of (j.data || [])) {
+      for (const row of scopedRows(account, j.data || [])) {
         const id    = row.adset_id;
         const leads = extractLeadCount(row.actions || []);
         if (!adsets[id]) adsets[id] = { leads: 0, adsetName: row.adset_name || id, campaignName: row.campaign_name || '' };
@@ -2316,7 +2317,7 @@ router.get('/custom-conversions', async (req, res) => {
       const insightUrl = `${FB_API}/${account}/insights?level=campaign&fields=campaign_name,actions,unique_actions&time_range=${timeRange}&action_attribution_windows=${attrWindows}&action_report_time=conversion&limit=500&access_token=${token}`;
       const ij = await fetch(insightUrl).then(r => r.json());
       if (!ij.error) {
-        for (const row of (ij.data || [])) {
+        for (const row of scopedRows(account, ij.data || [])) {
           const camp = row.campaign_name;
           if (!campaignActions[camp]) campaignActions[camp] = { actions: [], uniqueActions: [] };
           // Merge actions

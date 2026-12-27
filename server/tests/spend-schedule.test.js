@@ -54,7 +54,7 @@ function sheetHarness(failed = false) {
       },
     } }) },
   });
-  vm.runInContext(source.slice(source.indexOf('const US_STATES'), source.indexOf('// GET /api/sheets/spend-tabs')), ctx);
+  vm.runInContext(source.slice(source.indexOf('const US_STATES'), source.indexOf('// GET /api/sheets/spend-tabs')).replace(/^export /gm, ''), ctx);
   return { writes, requests, run: () => vm.runInContext('pushSpendToSheet({year: 2026, monthIndex: 8})', ctx) };
 }
 test('writes the entire month through yesterday, never today or future rows', async () => {

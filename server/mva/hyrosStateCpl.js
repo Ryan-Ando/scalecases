@@ -1,3 +1,4 @@
+import { inScope, mixedAccount } from '../campaignScope.js';
 // Hyros-only cost per lead by state: Hyros ad spend / Hyros Last Click custom
 // leads, both read from the same Hyros SOURCE (ad set) report that nativeLeads
 // uses for decisions. Meta is not consulted. Two windows: today (Pacific) and
@@ -42,6 +43,7 @@ export function rollupByState(rows) {
   let spendField = null;
   let fields = null;
   for (const row of rows.values()) {
+    if (/^B2C (Term Life|MVA Test)$/i.test(row.account) && !inScope(mixedAccount,row.campaign)) continue;
     const state = extractState(row.campaign) || NO_STATE;
     const leads = leadsFromRow(row);
     const target = states[state] ||= cell();

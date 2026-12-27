@@ -1,3 +1,4 @@
+import { inScope } from '../campaignScope.js';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {readJson,writeJson,mvaRoot} from './store.js';
@@ -60,7 +61,7 @@ export function opportunities(profile,allowed){
     if(e.type==='sl'){
       const acct=e.adAccount?.adSourceId;
       const adset=e.adSet?.adSourceId,campaign=e.campaign?.adSourceId,ad=e.ad?.adSourceId;
-      owner=allowed.has(account(acct)) && isId(adset) && isId(campaign) ?
+      owner=allowed.has(account(acct)) && inScope(acct,e.campaign?.name) && isId(adset) && isId(campaign) ?
         {account:account(acct),adset,campaign,ad:isId(ad)?ad:null,name:e.adSet.name,campaignName:e.campaign.name}:null;
       continue;
     }
