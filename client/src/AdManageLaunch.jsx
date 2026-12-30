@@ -54,7 +54,6 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   const [fileChoice, setFileChoice] = useState({});   // ad name → library file id
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
-  const [labelFiles, setLabelFiles] = useState(false);
   const [log, setLog] = useState([]);
   const [drafts, setDrafts] = useState(() => savedDrafts()[group] || []);
 
@@ -203,7 +202,6 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   function chooseCampaign(id) {
     const next = id === campaignId ? '' : id;
     setCampaignId(next);
-    setLabelFiles(false);
     setTemplateId('');
     try { localStorage.setItem(CAMPAIGN_KEY, JSON.stringify({ ...savedCampaigns(), [group]: next })); } catch { /* storage blocked */ }
   }
@@ -231,13 +229,11 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   const note = line => setLog(l => [...l, line]);
 
   async function saveDraft() {
-    const suffix = labelFiles && brand === 'LSS' ? '&lssState=' + encodeURIComponent(state) : '';
     // prepared (text-swapped) files come from the worker's staging; the rest from the library
     const swapped = r => { const m = made[r.name]; const it = itemFor(r.name); return m?.kind === 'prep' && it?.status === 'approved' && it.result?.changed ? m : null; };
     const ads = rows.map(r => ({ pick: r.name, adName: r.file.name, file: r.file, prep: swapped(r) }));
     const warning = !review || review.unavailable || review.failed?.length ? 'Meta rejection check incomplete.\n' : '';
     const ok = window.confirm(
-      (suffix ? `Upload filenames will end in LSS ${state} for this draft only.\n` : '') +
       warning + (flagged.length ? 'Previous rejection name matches: ' + flagged.map(r => r.name).join(', ') + '\n' : '') +
       (tagged.length ? 'Draft label: Copy revision (' + tagged.length + ')\n' : '') +
       `Save ${ads.length} ad${ads.length > 1 ? 's' : ''} as an AdManage draft for "${campaign.name}" (${campaign.accountName})?\n\n` +
@@ -245,7 +241,6 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
       `The ads only go to Facebook when you launch the draft in AdManage.\n\n` +
       ads.map(a => { const r = rows.find(x => x.name === a.pick); return `• ${a.file.name} (${r.stateVersion ? `${state} disclaimer` : 'default disclaimer'}${a.prep ? ', text swapped' : ''})`; }).join('\n'));
     if (!ok) return;
-    setLabelFiles(false);
     setBusy(true); setLog([]);
     try {
       for (const a of ads) {
@@ -255,18 +250,18 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
         const up = a.prep
           ? await (async () => {
             const blob = await (await fetch(`${WORKER_URL}/jobs/${a.prep.jobId}/items/${a.prep.idx}/file`, { targetAddressSpace: 'loopback' })).blob();
-            return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}${suffix}`, {
+            return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}`, {
               method: 'POST', body: blob, headers: { 'Content-Type': blob.type || 'application/octet-stream' },
             });
           })()
           : library.source === 'local'
           ? await (async () => {
             const blob = await (await fetch(`${LOCAL_LIBRARY_URL}/preview/${a.file.id}`, { targetAddressSpace: 'loopback' })).blob();
-            return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}${suffix}`, {
+            return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}`, {
               method: 'POST', body: blob, headers: { 'Content-Type': blob.type || 'application/octet-stream' },
             });
           })()
-          : await api(`/upload-drive?id=${encodeURIComponent(a.file.id)}${suffix}`, { method: 'POST' });
+          : await api(`/upload-drive?id=${encodeURIComponent(a.file.id)}`, { method: 'POST' });
         a.mediaUrl = up.url;
       }
       note('Creating ad sets and the draft…');
@@ -309,10 +304,6 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
         ))}
       </div>
       <div style={{ marginBottom: 8 }}>
-        {brand === 'LSS' && campaign && <label style={{display:'block',marginBottom:8}}>
-          <input type="checkbox" checked={labelFiles} disabled={busy} onChange={e=>setLabelFiles(e.target.checked)} />
-          Add “LSS {state}” to upload filenames for this draft only
-        </label>}
         Copy template:{' '}
         {setup.templates.length === 0 ? <span style={{ color: '#fb9292' }}>no "{group}" template in AdManage</span>
           : setup.templates.length === 1 && template ? <strong>{setup.templates[0].name}</strong>
