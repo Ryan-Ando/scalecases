@@ -781,6 +781,42 @@ async function fetchFromAllAccounts(path, queryParams) {
 }
 
 // GET /api/facebook/whop-debug — raw view of the Whop beta endpoints
+// Keep observed rejections even when later status changes hide them.
+let reviewCache;
+router.get('/rejections', async (_req, res) => {
+  if (!isLaw) return res.sendStatus(404);
+  try {
+    if (reviewCache && Date.now() < reviewCache.until) return res.json(reviewCache.data);
+    const data = await dedupInflight('review-history', async () => {
+      const file = path.join(path.dirname(CACHE_FILE), 'meta-rejections.json');
+      let history = {};
+      try { history = JSON.parse(fs.readFileSync(file,'utf8')); }
+      catch (e) { if (e.code !== 'ENOENT') throw e; }
+      const rows = await fetchFromAllAccounts('ads', {
+        fields: 'id,name,effective_status,campaign{name},account_id',
+        filtering: JSON.stringify([{field:'effective_status',operator:'IN',value:['DISAPPROVED']}]),
+      });
+      const checked = Date.now();
+      for (const row of rows) {
+        if (row.effective_status !== 'DISAPPROVED' || !row.id || !row.name) continue;
+        history[row.id] = { id:row.id, name:row.name, campaign:row.campaign?.name,
+          account:row.account_id, seen:checked };
+      }
+      fs.mkdirSync(path.dirname(file), {recursive:true});
+      fs.writeFileSync(file+'.tmp',JSON.stringify(history));
+      fs.renameSync(file+'.tmp',file);
+      const failed = rows.failedAccounts || [];
+      const result = { checked, failed, ads:Object.values(history) };
+      reviewCache = { data:result, until:checked + (failed.length ? 3 : 15)*60000 };
+      return result;
+    });
+    res.json(data);
+  } catch (e) {
+    console.warn('Meta rejection check failed', e.message);
+    res.status(503).json({error:'Meta rejection history unavailable'});
+  }
+});
+
 router.get('/whop-debug', async (req, res) => {
   res.json(await whopDebug());
 });

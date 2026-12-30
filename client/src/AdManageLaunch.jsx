@@ -1,3 +1,4 @@
+import { rejectionIndex } from './rejectionHistory.js';
 import { selectCopy } from './adCopy.js';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { LOCAL_LIBRARY_URL, refreshLibrary } from './useCreativeLibrary.js';
@@ -204,13 +205,37 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
     setTemplateId('');
     try { localStorage.setItem(CAMPAIGN_KEY, JSON.stringify({ ...savedCampaigns(), [group]: next })); } catch { /* storage blocked */ }
   }
+  const [review, setReview] = useState(null);
+  const [revision, setRevision] = useState({});
+  const checking = rows.length > 0;
+  useEffect(() => {
+    if (!checking) return;
+    let live = true;
+    async function check() {
+      try {
+        const res = await fetch(BASE + '/api/facebook/rejections');
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        if (live) setReview(data);
+      } catch { if (live) setReview({ unavailable:true }); }
+    }
+    check();
+    const timer = setInterval(check, 15*60000);
+    return () => { live = false; clearInterval(timer); };
+  }, [checking, refreshCount]);
+  const rejected = useMemo(() => rejectionIndex(review?.ads || []), [review]);
+  const flagged = rows.filter(r => rejected(r.name, r.file?.name).length);
+  const tagged = flagged.filter(r => revision[r.name]);
   const note = line => setLog(l => [...l, line]);
 
   async function saveDraft() {
     // prepared (text-swapped) files come from the worker's staging; the rest from the library
     const swapped = r => { const m = made[r.name]; const it = itemFor(r.name); return m?.kind === 'prep' && it?.status === 'approved' && it.result?.changed ? m : null; };
     const ads = rows.map(r => ({ pick: r.name, adName: r.file.name, file: r.file, prep: swapped(r) }));
+    const warning = !review || review.unavailable || review.failed?.length ? 'Meta rejection check incomplete.\n' : '';
     const ok = window.confirm(
+      warning + (flagged.length ? 'Previous rejection name matches: ' + flagged.map(r => r.name).join(', ') + '\n' : '') +
+      (tagged.length ? 'Draft label: Copy revision (' + tagged.length + ')\n' : '') +
       `Save ${ads.length} ad${ads.length > 1 ? 's' : ''} as an AdManage draft for "${campaign.name}" (${campaign.accountName})?\n\n` +
       `Each gets its own new empty ad set (copied from the campaign's newest active ad set) right away, with the "${template.name}" copy from ${template.businessId}. ` +
       `The ads only go to Facebook when you launch the draft in AdManage.\n\n` +
@@ -240,13 +265,13 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
         a.mediaUrl = up.url;
       }
       note('Creating ad sets and the draft…');
-      const title = `${group} — ${ads.length} ad${ads.length > 1 ? 's' : ''} — ${new Date().toLocaleDateString()}`;
+      const title = (tagged.length ? "[Copy revision (" + tagged.length + ")] " : "") + `${group} — ${ads.length} ad${ads.length > 1 ? 's' : ''} — ${new Date().toLocaleDateString()}`;
       const r = await api('/draft', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ accountId: campaign.accountId, campaignId, templateId, title, ads: ads.map(a => ({ adName: a.adName, mediaUrl: a.mediaUrl })) }),
       });
       note(`✓ Copied ad set "${r.source.name}" ${r.adSets.length}× and saved draft ${r.draftId}. Review and launch it in AdManage (link below).`);
-      const next = [{ id: r.draftId, url: r.draftUrl, title, campaign: campaign.name, ads: ads.map(a => a.adName), at: Date.now() }, ...drafts].slice(0, 5);
+      const next = [{ revisions: tagged.map(row => ({name:row.name, priorIds:rejected(row.name,row.file?.name).map(a=>a.id),templateId})), id: r.draftId, url: r.draftUrl, title, campaign: campaign.name, ads: ads.map(a => a.adName), at: Date.now() }, ...drafts].slice(0, 5);
       setDrafts(next);
       try { localStorage.setItem(DRAFTS_KEY, JSON.stringify({ ...savedDrafts(), [group]: next })); } catch { /* storage blocked */ }
       ads.forEach(a => onUnpick(a.pick));
@@ -311,13 +336,25 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
         </button>
       )}
       {makeErr && <div style={{ color: '#fb9292', marginBottom: 6 }}>{makeErr}</div>}
+      {checking && <div style={{marginBottom:8,color:'var(--text-muted)'}}>
+        {!review ? 'Checking Meta rejections...' : review.unavailable ? 'Rejection check unavailable' :
+          (review.failed.length ? 'Partial check (' + review.failed.length + ' accounts unavailable)' : 'Checked ' + new Date(review.checked).toLocaleTimeString()) +
+          ' - ' + flagged.length + ' possible matches by name. Only observed rejections are included.'}
+      </div>}
       {rows.map(r => {
+        const hits = rejected(r.name,r.file?.name);
         const item = itemFor(r.name);
         return (
           <div key={r.name} style={{ marginBottom: 4 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <button className="btn btn--sm" onClick={() => onUnpick(r.name)} disabled={busy} title="Remove">✕</button>
               <span style={{ fontWeight: 600 }}>{r.name}</span>
+              {hits.length > 0 && <details style={{color:'#db9629'}}>
+                <summary style={{cursor:'pointer'}}>Rejection history ({hits.length} name matches)</summary>
+                {hits.map(a => <div key={a.id}>{a.name} / {a.campaign} / ad {a.id} / seen {new Date(a.seen).toLocaleDateString()}</div>)}
+                <label><input type="checkbox" disabled={busy} checked={!!revision[r.name]}
+                  onChange={e=>setRevision({...revision,[r.name]:e.target.checked})}/> Label draft as a copy revision</label>
+              </details>}
               {r.file && <select value={r.file.id} onChange={e => setFileChoice(m => ({ ...m, [r.name]: e.target.value }))} disabled={busy}>
                 {r.files.map(f => <option key={f.id} value={f.id}>{f.relativePath}{fileState(f) ? '' : ' (default)'}</option>)}
               </select>}
@@ -362,7 +399,7 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
           {drafts.map(d => (
             <div key={d.id}>
               <a href={d.url} target="_blank" rel="noreferrer" style={{ fontWeight: 600 }}>Open draft {d.id} in AdManage ↗</a>
-              <span style={{ color: 'var(--text-muted)', fontSize: 11 }}> {d.campaign} · {d.ads.join(', ')} · {new Date(d.at).toLocaleString()}</span>
+              <span style={{ color: 'var(--text-muted)', fontSize: 11 }}> {d.revisions?.length ? '[Copy revision] ' : ''}{d.campaign} · {d.ads.join(', ')} · {new Date(d.at).toLocaleString()}</span>
             </div>
           ))}
         </div>
