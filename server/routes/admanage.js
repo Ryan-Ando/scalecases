@@ -10,6 +10,7 @@ import { metaAccounts } from '../admanageAccounts.js';
 import { Router } from 'express';
 import fetch from 'node-fetch';
 import crypto from 'crypto';
+import { uploadName } from '../uploadName.js';
 import { extractState, extractBrand } from './sheets.js';
 import { libraryFile } from './drive.js';
 
@@ -123,10 +124,11 @@ router.get('/setup', async (req, res) => {
 
 // POST /api/admanage/upload?fileName=x.mp4 — raw file body, relayed to AdManage's media
 // storage (the browser can't: the storage refuses cross-origin uploads and the proxy needs the key)
-async function storeMedia(name, body, size, contentType) {
-  const dot = name.lastIndexOf('.');
+async function storeMedia(name, body, size, contentType, state) {
+  if (state && (typeof state !== 'string' || extractState(state) !== state))
+    throw new Error('Invalid campaign state');
   // AdManage stores by file name; a suffix keeps a re-upload from replacing a live ad's media
-  const stored = `${dot > 0 ? name.slice(0, dot) : name}_${crypto.randomBytes(4).toString('hex')}${dot > 0 ? name.slice(dot) : ''}`;
+  const stored = uploadName(name, crypto.randomBytes(4).toString('hex'), state);
   const slot = await am('/v1/media/get-upload-url', { method: 'POST', body: { fileName: stored } });
   const put = await fetch(slot.url, {
     method: 'PUT', body,
@@ -145,7 +147,7 @@ router.post('/upload', async (req, res) => {
     const name = String(req.query.fileName || '').trim();
     const size = parseInt(req.headers['content-length'], 10);
     if (!name || !size) return res.status(400).json({ error: 'fileName and a file body are required' });
-    res.json({ url: await storeMedia(name, req, size, req.headers['content-type']) });
+    res.json({ url: await storeMedia(name, req, size, req.headers['content-type'], req.query.lssState) });
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
@@ -155,7 +157,7 @@ router.post('/upload-drive', async (req, res) => {
   try {
     const f = await libraryFile(String(req.query.id || ''));
     if (!f.size) throw new Error('Drive did not report the file size');
-    res.json({ url: await storeMedia(f.name, f.stream, f.size, f.type) });
+    res.json({ url: await storeMedia(f.name, f.stream, f.size, f.type, req.query.lssState) });
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
