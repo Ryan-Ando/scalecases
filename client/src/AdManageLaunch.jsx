@@ -92,6 +92,11 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   const [makeErr, setMakeErr] = useState('');
   const [making, setMaking] = useState(false);
   const [swapsOn, setSwapsOn] = useState(() => localStorage.getItem('launchSwapsOn') !== '0');
+  // Fresh metadata: the server rewrites each file's container tags (new id, date, software) before
+  // AdManage stores it, so Meta sees a new file. Pixels and video streams are unchanged.
+  const [freshOn, setFreshOn] = useState(() => localStorage.getItem('launchFreshMeta') === '1');
+  const [freshCheck, setFreshCheck] = useState(null);   // { images, video, ffmpeg, error } from the server
+  useEffect(() => { if (freshOn && !freshCheck) api('/fresh-check').then(setFreshCheck).catch(e => setFreshCheck({ images: true, video: false, error: e.message })); }, [freshOn, freshCheck]);
   const [swapList, setSwapList] = useState(null);   // the worker's saved phrase list, e.g. Crash Payout Service → Crash Aid Service
   useEffect(() => { w('/state').then(s => setSwapList(s.settings?.swaps || [])).catch(() => setSwapList([])); }, []);
   const missing = rows.filter(r => r.needsVersion && !made[r.name]);
@@ -239,30 +244,33 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
       `Save ${ads.length} ad${ads.length > 1 ? 's' : ''} as an AdManage draft for "${campaign.name}" (${campaign.accountName})?\n\n` +
       `Each gets its own new empty ad set (copied from the campaign's newest active ad set) right away, with the "${template.name}" copy from ${template.businessId}. ` +
       `The ads only go to Facebook when you launch the draft in AdManage.\n\n` +
-      ads.map(a => { const r = rows.find(x => x.name === a.pick); return `• ${a.file.name} (${r.stateVersion ? `${state} disclaimer` : 'default disclaimer'}${a.prep ? ', text swapped' : ''})`; }).join('\n'));
+      (freshOn ? 'Fresh metadata: each file gets new container metadata (unique id, creation time, software tag) before upload.\n' : '') +
+      ads.map(a => { const r = rows.find(x => x.name === a.pick); return `• ${a.file.name} (${r.stateVersion ? `${state} disclaimer` : 'default disclaimer'}${a.prep ? ', text swapped' : ''}${freshOn ? ', fresh metadata' : ''})`; }).join('\n'));
     if (!ok) return;
     setBusy(true); setLog([]);
     try {
       for (const a of ads) {
-        note(`Uploading ${fileName(a.file)}${a.prep ? ' (text-swapped version)' : ''}…`);
+        note(`Uploading ${fileName(a.file)}${a.prep ? ' (text-swapped version)' : ''}${freshOn ? ' with fresh metadata' : ''}…`);
+        const freshQ = freshOn ? '&fresh=1' : '';
         // Swapped: the worker's rendered copy. Otherwise from this computer's helper through the
         // browser, or server to server from Google Drive
         const up = a.prep
           ? await (async () => {
             const blob = await (await fetch(`${WORKER_URL}/jobs/${a.prep.jobId}/items/${a.prep.idx}/file`, { targetAddressSpace: 'loopback' })).blob();
-            return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}`, {
+            return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}${freshQ}`, {
               method: 'POST', body: blob, headers: { 'Content-Type': blob.type || 'application/octet-stream' },
             });
           })()
           : library.source === 'local'
           ? await (async () => {
             const blob = await (await fetch(`${LOCAL_LIBRARY_URL}/preview/${a.file.id}`, { targetAddressSpace: 'loopback' })).blob();
-            return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}`, {
+            return api(`/upload?fileName=${encodeURIComponent(fileName(a.file))}${freshQ}`, {
               method: 'POST', body: blob, headers: { 'Content-Type': blob.type || 'application/octet-stream' },
             });
           })()
-          : await api(`/upload-drive?id=${encodeURIComponent(a.file.id)}`, { method: 'POST' });
+          : await api(`/upload-drive?id=${encodeURIComponent(a.file.id)}${freshQ}`, { method: 'POST' });
         a.mediaUrl = up.url;
+        if (freshOn) note(up.fresh?.skipped ? `  metadata not changed: ${up.fresh.skipped}` : up.fresh ? `  metadata rewritten (${up.fresh.kind}: dropped ${up.fresh.dropped.length ? up.fresh.dropped.join(', ') : 'nothing'}; new id ${up.fresh.id.slice(0, 8)}…)` : '  metadata: no report from the server');
       }
       note('Creating ad sets and the draft…');
       const title = (tagged.length ? "[Copy revision (" + tagged.length + ")] " : "") + `${group} — ${ads.length} ad${ads.length > 1 ? 's' : ''} — ${new Date().toLocaleDateString()}`;
@@ -316,6 +324,11 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
       </div>
 
       {rows.length === 0 && <div style={{ color: 'var(--text-muted)', marginBottom: 6 }}>Check ads in the table below, or add any creative:</div>}
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }} title="Before upload the server strips every tag from the file (EXIF, XMP, comments, container tags) and writes a new unique id, creation time and software tag. Pixels and video streams are untouched, so the ad looks identical but is a different file to Meta.">
+        <input type="checkbox" checked={freshOn} onChange={e => { setFreshOn(e.target.checked); localStorage.setItem('launchFreshMeta', e.target.checked ? '1' : '0'); }} />
+        Fresh metadata before launch <span style={{ color: 'var(--text-muted)' }}>(new file id, date and software tag on every ad in this draft)</span>
+        {freshOn && freshCheck && !freshCheck.video && <span style={{ color: '#fb9292' }}>video rewrite unavailable on the server{freshCheck.error ? `: ${freshCheck.error}` : ''}; images only</span>}
+      </label>
       <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }} title="Applied by the AI image edit through the site; review each change before it uploads">
         <input type="checkbox" checked={swapsOn} onChange={e => { setSwapsOn(e.target.checked); localStorage.setItem('launchSwapsOn', e.target.checked ? '1' : '0'); }} />
         Text swaps before launch{swapList?.length ? `: ${swapList.map(s => `"${s.find}" → "${s.replace}"`).join(', ')}` : swapList ? ' (none saved in the Disclaimers tab)' : ''}

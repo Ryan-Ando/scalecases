@@ -69,6 +69,13 @@ plays no part; the ads live on the user's disk and rendering needs ffmpeg.
   state/default versions and, for files that already have the right disclaimer, through a
   `launch_only` worker job whose output is uploaded from staging (`/jobs/{id}/items/{i}/file`),
   never written to the library. Worker paths accept `{creative}/<relativePath>`.
+- **Fresh metadata before launch** (launcher checkbox, `launchFreshMeta` in localStorage): every
+  upload path (`/api/admanage/upload` and `/upload-drive`) takes `?fresh=1`; `server/freshMetadata.js`
+  spools the file to a temp dir, strips all container tags and writes a new unique id, creation
+  time (1 to 72 h back) and software tag. PNG/JPEG are rewritten in process (pixels untouched);
+  video is `ffmpeg -c copy` through `ffmpeg-static` (FFMPEG_PATH or PATH as fallback; npm's
+  install-scripts policy may skip the binary download locally: `node node_modules/ffmpeg-static/install.js`).
+  The response carries `fresh: { kind, dropped, added, id }` or `fresh: { skipped }`.
 
 ## Mva Ads Bot tab + Hyros report API (server/mva, Codex Dec 2026)
 Read-only decision dashboard (last tab, law only). A scheduler in the Render server rebuilds

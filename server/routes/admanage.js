@@ -7,6 +7,12 @@ import { inScope } from '../campaignScope.js';
 // stay off until APP_PASSWORD is set, instead of being open like the rest of an unprotected site.
 
 import { metaAccounts } from '../admanageAccounts.js';
+import { freshenFile, ffmpegPath } from '../freshMetadata.js';
+import { execFile } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { pipeline } from 'stream/promises';
 import { Router } from 'express';
 import fetch from 'node-fetch';
 import crypto from 'crypto';
@@ -140,12 +146,41 @@ async function storeMedia(name, body, size, contentType) {
   return slot.publicUrl;
 }
 
+// ?fresh=1 (the launcher's "Fresh metadata" checkbox): the body is spooled to a temp file, its
+// container metadata is rewritten (freshMetadata.js) and the rewritten file is what AdManage gets.
+// The response carries { fresh: { kind, dropped, added } } or { fresh: { skipped } }.
+async function withFresh(name, stream, size, contentType, fresh) {
+  if (!fresh) return { url: await storeMedia(name, stream, size, contentType) };
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fresh-'));
+  const ext = path.extname(name) || '';
+  const inPath = path.join(dir, `in${ext}`);
+  const outPath = path.join(dir, `out${ext}`);
+  try {
+    await pipeline(stream, fs.createWriteStream(inPath));
+    const result = await freshenFile(inPath, outPath, name);
+    const send = result.skipped ? inPath : outPath;
+    const stat = await fs.promises.stat(send);
+    const url = await storeMedia(name, fs.createReadStream(send), stat.size, contentType);
+    return { url, fresh: result };
+  } finally {
+    fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// GET /api/admanage/fresh-check — can this server rewrite video metadata (ffmpeg present)?
+router.get('/fresh-check', (_req, res) => {
+  const bin = ffmpegPath();
+  execFile(bin, ['-version'], { windowsHide: true }, (err, stdout) => {
+    res.json({ images: true, video: !err, ffmpeg: err ? null : String(stdout).split('\n')[0].slice(0, 60), error: err ? err.message.slice(0, 120) : null });
+  });
+});
+
 router.post('/upload', async (req, res) => {
   try {
     const name = String(req.query.fileName || '').trim();
     const size = parseInt(req.headers['content-length'], 10);
     if (!name || !size) return res.status(400).json({ error: 'fileName and a file body are required' });
-    res.json({ url: await storeMedia(name, req, size, req.headers['content-type']) });
+    res.json(await withFresh(name, req, size, req.headers['content-type'], req.query.fresh === '1'));
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
@@ -155,7 +190,7 @@ router.post('/upload-drive', async (req, res) => {
   try {
     const f = await libraryFile(String(req.query.id || ''));
     if (!f.size) throw new Error('Drive did not report the file size');
-    res.json({ url: await storeMedia(f.name, f.stream, f.size, f.type) });
+    res.json(await withFresh(f.name, f.stream, f.size, f.type, req.query.fresh === '1'));
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
