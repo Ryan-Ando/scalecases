@@ -48,6 +48,22 @@ const fileName = f => f.relativePath.split('/').pop();
 export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick, groups, library }) {
   const group = `${brand} ${state}`;
   const [refreshCount, setRefreshCount] = useState(0);
+  const [counting, setCounting] = useState('');
+  const [countNote, setCountNote] = useState(null);
+  async function refreshSets(c) {
+    setCounting(c.campaignId);
+    setCountNote(null);
+    try {
+      const query = new URLSearchParams({campaignId:c.campaignId, accountId:c.accountId});
+      const data = await api('/campaign-count?' + query, {cache:'no-store'});
+      if (!Number.isInteger(data.adSetCount) || data.campaignId !== c.campaignId) throw Error('Count unavailable');
+      setSetup(prev => prev && ({...prev, campaigns:prev.campaigns.map(row =>
+        row.campaignId === c.campaignId ? {...row, adSetCount:data.adSetCount} : row)}));
+      setCountNote({id:c.campaignId, text:'Checked ' + new Date().toLocaleTimeString()});
+    } catch (e) {
+      setCountNote({id:c.campaignId, error:true, text:e.message});
+    } finally { setCounting(''); }
+  }
   const [setup, setSetup] = useState(null);
   const [error, setError] = useState('');
   const [campaignId, setCampaignId] = useState(() => savedCampaigns()[group] || '');
@@ -295,7 +311,8 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   }
 
   const box = { fontSize: 12, padding: '10px 14px', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, marginBottom: 10 };
-  const refreshButton = <button className="btn btn--sm" disabled={busy} onClick={() => {
+  const refreshButton = <button className="btn btn--sm" disabled={busy || !!counting} onClick={() => {
+    setCountNote(null);
     setError('');
     setSetup(null);
     setRefreshCount(n => n + 1);
@@ -309,16 +326,22 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 16px', marginBottom: 8 }}>
         {liveCampaigns.length === 0 && <span style={{ color: 'var(--text-muted)' }}>No active {group} campaigns in AdManage.</span>}
         {liveCampaigns.map(c => (
-          <label key={c.campaignId} style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+          <div key={c.campaignId} style={{display:'flex',alignItems:'center',gap:6,flexWrap:'wrap'}}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
             <input type="checkbox" checked={c.campaignId === campaignId} onChange={() => chooseCampaign(c.campaignId)} />
             <span style={{ fontWeight: c.campaignId === campaignId ? 700 : 400 }}>{c.name}</span>
-            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{c.accountName}{Number.isFinite(remainingSets(c)) && (' / ' + c.adSetCount + '/200 ad sets' + (remainingSets(c) === 0 ? ' (full)' : ''))}</span>
+            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{c.accountName}{Number.isFinite(remainingSets(c)) && (' / ' + c.adSetCount + '/200 ad sets (' + remainingSets(c) + ' free)')}</span>
           </label>
+          <button type="button" className="btn btn--sm" disabled={busy || !!counting}
+            aria-label={'Refresh ad set count for ' + c.name + ' in ' + c.accountName}
+            onClick={() => refreshSets(c)}>{counting === c.campaignId ? 'Checking…' : '↻ Refresh count'}</button>
+          {countNote?.id === c.campaignId && <small role="status" style={{color:countNote.error?'#fb9292':'var(--text-muted)'}}>{countNote.text}</small>}
+          </div>
         ))}
       </div>
       <div style={{ marginBottom: 8 }}>
         {rows.length > slots && <div role="alert" style={{color:'#fb9292',marginBottom:8}}>
-          {campaign.name} has room for {slots} more ad sets. This draft needs {rows.length}. Choose another campaign or refresh campaigns.
+          {campaign.name} has room for {slots} more ad sets. This draft needs {rows.length}. After deleting ad sets, click Refresh count.
         </div>}
         Copy template:{' '}
         {setup.templates.length === 0 ? <span style={{ color: '#fb9292' }}>no "{group}" template in AdManage</span>
@@ -406,7 +429,7 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
       ))}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
-        <button className="btn btn--sm" onClick={saveDraft} disabled={!ready}>
+        <button className="btn btn--sm" onClick={saveDraft} disabled={!ready || !!counting}>
           {busy ? 'Saving…' : `Save ${rows.length || ''} as AdManage draft`}
         </button>
         <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>

@@ -8,6 +8,7 @@ import { inScope } from '../campaignScope.js';
 
 import { metaAccounts } from '../admanageAccounts.js';
 import { checkAdManage } from '../admanageResponse.js';
+import { liveCampaignCount } from './facebook.js';
 import { freshenFile, ffmpegPath } from '../freshMetadata.js';
 import { execFile } from 'child_process';
 import fs from 'fs';
@@ -53,6 +54,29 @@ async function am(path, { method = 'GET', body } = {}) {
 }
 
 let cache = { at: 0, accounts: null, campaigns: null, templates: null };
+const liveCounts = new Map();
+function countFor(c) {
+  const live = liveCounts.get(c.campaignId);
+  if (live && Date.now() - live.at < 15 * 60000) return live.count;
+  liveCounts.delete(c.campaignId);
+  return c.adSetCount;
+}
+
+router.get('/campaign-count', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const { campaignId, accountId } = req.query;
+    const d = cache.campaigns ? cache : await directory();
+    const c = d.campaigns.find(row => row.campaignId === campaignId && row.accountId === accountId);
+    if (!c) return res.status(404).json({error:'Campaign unavailable. Refresh campaigns.'});
+    const count = await liveCampaignCount(accountId, campaignId);
+    liveCounts.set(campaignId, {count, at:Date.now()});
+    c.adSetCount = count;
+    res.json({campaignId, adSetCount:count});
+  } catch {
+    res.status(502).json({error:'Meta count unavailable. Previous count kept. Try again.'});
+  }
+});
 let loading = null;   // the Relaunch tab asks for every state at once; share one load
 let forcedLoad = null;
 function directory(force) {
@@ -118,7 +142,7 @@ router.get('/setup', async (req, res) => {
     const campaigns = d.campaigns
       .filter(c => extractState(c.campaignName) === state && extractBrand(c.campaignName) === brand)
       .sort((a, b) => Number(b.status === 'ACTIVE') - Number(a.status === 'ACTIVE') || (b.totalSpend || 0) - (a.totalSpend || 0))
-      .map(c => ({ campaignId: c.campaignId, name: c.campaignName, status: c.status, accountId: c.accountId, accountName: c.accountName, adSetCount: c.adSetCount }));
+      .map(c => ({ campaignId: c.campaignId, name: c.campaignName, status: c.status, accountId: c.accountId, accountName: c.accountName, adSetCount: countFor(c) }));
     const templates = d.templates.filter(t => templateKey(t.name) === `${brand} ${state}`);
     res.json({ campaigns, templates });
   } catch (e) { res.status(502).json({ error: e.message }); }
@@ -224,6 +248,13 @@ router.post('/draft', async (req, res) => {
     if (!account) throw new Error(`ad account ${accountId} is not connected in AdManage`);
     const campaign = d.campaigns.find(c => c.campaignId === campaignId && c.accountId === accountId);
     if (!campaign) throw new Error('Campaign unavailable for this account. Refresh Relaunch.');
+    campaign.adSetCount = countFor(campaign);
+    if (liveCounts.has(campaignId) || Number(campaign.adSetCount) + ads.length > 200) {
+      campaign.adSetCount = await liveCampaignCount(accountId, campaignId).catch(() => {
+        throw Error('Could not confirm capacity. Refresh the ad set count and try again.');
+      });
+      liveCounts.set(campaignId, {count:campaign.adSetCount, at:Date.now()});
+    }
     if (campaign.adSetCount != null && Number(campaign.adSetCount) + ads.length > 200) {
       return res.status(409).json({error: campaign.campaignName + ' has ' + campaign.adSetCount +
         '/200 ad sets. This draft needs ' + ads.length + ' more. Choose another campaign or refresh campaigns.'});
@@ -251,6 +282,7 @@ router.post('/draft', async (req, res) => {
       const id = r.results[0].newAdSetId;
       created.push({ adName: ad.adName, adSetId: id });
       if (campaign.adSetCount != null) campaign.adSetCount = Number(campaign.adSetCount) + 1;
+      if (liveCounts.has(campaignId)) liveCounts.set(campaignId, {count:campaign.adSetCount, at:Date.now()});
     }
 
     const draft = await am('/v1/drafts', {

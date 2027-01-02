@@ -1,5 +1,6 @@
 import { inScope, isMixed, scopedRows } from '../campaignScope.js';
 import { enabledAdsetIds, deliveryFilter } from '../adDelivery.js';
+import { countCampaignSets } from '../campaignCount.js';
 import { isLaw } from '../niche.js';
 import { Router } from 'express';
 import fetch from 'node-fetch';
@@ -270,6 +271,24 @@ const FB_INSIGHTS_PAGE_SIZE = Math.min(500, Math.max(25, parseInt(process.env.FB
 const _fbQueue = [];
 let _fbRunning = false;
 let _fbNextCallAt = 0;
+
+function liveCampaignCount(accountId, campaignId) {
+  const account = 'act_' + String(accountId).replace(/^act_/, '');
+  if (!/^\d+$/.test(campaignId) || !adAccounts().includes(account)) throw Error('Unknown Meta campaign account');
+  return dedupInflight('capacity:' + account + ':' + campaignId, () =>
+    withAltRetry(account, pickSource(getReadTokenSource()), src =>
+      countCampaignSets(account, campaignId, async after => {
+        assertAccountAvailable(account, src);
+        const params = new URLSearchParams({fields:'id,account_id,campaign_id,status', limit:500, access_token:tokenFor(src)});
+        if (after) params.set('after', after);
+        const r = await fbFetch(FB_API + '/' + campaignId + '/adsets?' + params, account, src);
+        captureRateLimit(account, r.headers, src);
+        const page = await r.json();
+        if (page.error) throw fbError(account, page.error);
+        if (!r.ok) throw Error('Meta ad set request failed');
+        return page;
+      })));
+}
 
 function fbFetch(url, account, source) {
   return new Promise((resolve, reject) => {
@@ -1787,7 +1806,7 @@ async function fetchWindowAdsetInsights({ start, end }) {
 function getPrefetchStatus() { return { ..._prefetch }; }
 
 export {
-  fetchDailyInsights, fetchWindowAdsetInsights,
+  liveCampaignCount, fetchDailyInsights, fetchWindowAdsetInsights,
   setReadTokenSource, getReadTokenSource, getRateLimitInfo, tokenAppInfo,
   runPrefetch, getPrefetchStatus,
 };
