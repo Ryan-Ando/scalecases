@@ -249,16 +249,6 @@ router.post('/draft', async (req, res) => {
     const campaign = d.campaigns.find(c => c.campaignId === campaignId && c.accountId === accountId);
     if (!campaign) throw new Error('Campaign unavailable for this account. Refresh Relaunch.');
     campaign.adSetCount = countFor(campaign);
-    if (liveCounts.has(campaignId) || Number(campaign.adSetCount) + ads.length > 200) {
-      campaign.adSetCount = await liveCampaignCount(accountId, campaignId).catch(() => {
-        throw Error('Could not confirm capacity. Refresh the ad set count and try again.');
-      });
-      liveCounts.set(campaignId, {count:campaign.adSetCount, at:Date.now()});
-    }
-    if (campaign.adSetCount != null && Number(campaign.adSetCount) + ads.length > 200) {
-      return res.status(409).json({error: campaign.campaignName + ' has ' + campaign.adSetCount +
-        '/200 ad sets. This draft needs ' + ads.length + ' more. Choose another campaign or refresh campaigns.'});
-    }
     const copy = d.templates.find(t => t.id === templateId);
     if (!copy?.businessId || !templateKey(copy.name) || templateKey(copy.name) !== templateKey(campaign.campaignName))
       throw new Error('Copy template unavailable for this brand and state. Refresh Relaunch.');
