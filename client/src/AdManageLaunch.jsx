@@ -1,3 +1,4 @@
+import { remainingSets } from './campaignCapacity.js';
 import { rejectionIndex } from './rejectionHistory.js';
 import { selectCopy } from './adCopy.js';
 import { useState, useEffect, useMemo, useCallback } from 'react';
@@ -200,7 +201,8 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   const template = selectCopy(setup?.templates || [], campaign, chosenId);
   const templateId = template?.id || '';
   const prepPending = rows.some(r => prepState(r.name) === 'pending');
-  const ready = campaign && template && rows.length && rows.every(r => !r.problem) && library.connected && !busy && needsPrep.length === 0 && !prepPending;
+  const slots = remainingSets(campaign);
+  const ready = rows.length <= slots && campaign && template && rows.length && rows.every(r => !r.problem) && library.connected && !busy && needsPrep.length === 0 && !prepPending;
   const matches = query.trim().length < 2 ? [] : groups
     .filter(g => g.name.toLowerCase().includes(query.trim().toLowerCase()) && !picked.has(g.name)).slice(0, 8);
 
@@ -234,6 +236,7 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
   const note = line => setLog(l => [...l, line]);
 
   async function saveDraft() {
+    if (rows.length > slots) return;
     // prepared (text-swapped) files come from the worker's staging; the rest from the library
     const swapped = r => { const m = made[r.name]; const it = itemFor(r.name); return m?.kind === 'prep' && it?.status === 'approved' && it.result?.changed ? m : null; };
     const ads = rows.map(r => ({ pick: r.name, adName: r.file.name, file: r.file, prep: swapped(r) }));
@@ -279,6 +282,8 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
         body: JSON.stringify({ accountId: campaign.accountId, campaignId, templateId, title, ads: ads.map(a => ({ adName: a.adName, mediaUrl: a.mediaUrl })) }),
       });
       note(`✓ Copied ad set "${r.source.name}" ${r.adSets.length}× and saved draft ${r.draftId}. Review and launch it in AdManage (link below).`);
+      setSetup(prev => ({...prev, campaigns:prev.campaigns.map(c => c.campaignId === campaignId && Number.isFinite(slots)
+        ? {...c,adSetCount:Number(c.adSetCount)+r.adSets.length} : c)}));
       const next = [{ revisions: tagged.map(row => ({name:row.name, priorIds:rejected(row.name,row.file?.name).map(a=>a.id),templateId})), id: r.draftId, url: r.draftUrl, title, campaign: campaign.name, ads: ads.map(a => a.adName), at: Date.now() }, ...drafts].slice(0, 5);
       setDrafts(next);
       try { localStorage.setItem(DRAFTS_KEY, JSON.stringify({ ...savedDrafts(), [group]: next })); } catch { /* storage blocked */ }
@@ -307,11 +312,14 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
           <label key={c.campaignId} style={{ display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
             <input type="checkbox" checked={c.campaignId === campaignId} onChange={() => chooseCampaign(c.campaignId)} />
             <span style={{ fontWeight: c.campaignId === campaignId ? 700 : 400 }}>{c.name}</span>
-            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{c.accountName}</span>
+            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>{c.accountName}{Number.isFinite(remainingSets(c)) && (' / ' + c.adSetCount + '/200 ad sets' + (remainingSets(c) === 0 ? ' (full)' : ''))}</span>
           </label>
         ))}
       </div>
       <div style={{ marginBottom: 8 }}>
+        {rows.length > slots && <div role="alert" style={{color:'#fb9292',marginBottom:8}}>
+          {campaign.name} has room for {slots} more ad sets. This draft needs {rows.length}. Choose another campaign or refresh campaigns.
+        </div>}
         Copy template:{' '}
         {setup.templates.length === 0 ? <span style={{ color: '#fb9292' }}>no "{group}" template in AdManage</span>
           : setup.templates.length === 1 && template ? <strong>{setup.templates[0].name}</strong>

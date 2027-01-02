@@ -224,6 +224,10 @@ router.post('/draft', async (req, res) => {
     if (!account) throw new Error(`ad account ${accountId} is not connected in AdManage`);
     const campaign = d.campaigns.find(c => c.campaignId === campaignId && c.accountId === accountId);
     if (!campaign) throw new Error('Campaign unavailable for this account. Refresh Relaunch.');
+    if (campaign.adSetCount != null && Number(campaign.adSetCount) + ads.length > 200) {
+      return res.status(409).json({error: campaign.campaignName + ' has ' + campaign.adSetCount +
+        '/200 ad sets. This draft needs ' + ads.length + ' more. Choose another campaign or refresh campaigns.'});
+    }
     const copy = d.templates.find(t => t.id === templateId);
     if (!copy?.businessId || !templateKey(copy.name) || templateKey(copy.name) !== templateKey(campaign.campaignName))
       throw new Error('Copy template unavailable for this brand and state. Refresh Relaunch.');
@@ -246,6 +250,7 @@ router.post('/draft', async (req, res) => {
       });
       const id = r.results[0].newAdSetId;
       created.push({ adName: ad.adName, adSetId: id });
+      if (campaign.adSetCount != null) campaign.adSetCount = Number(campaign.adSetCount) + 1;
     }
 
     const draft = await am('/v1/drafts', {
