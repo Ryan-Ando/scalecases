@@ -7,6 +7,7 @@ import { inScope } from '../campaignScope.js';
 // stay off until APP_PASSWORD is set, instead of being open like the rest of an unprotected site.
 
 import { metaAccounts } from '../admanageAccounts.js';
+import { checkAdManage } from '../admanageResponse.js';
 import { freshenFile, ffmpegPath } from '../freshMetadata.js';
 import { execFile } from 'child_process';
 import fs from 'fs';
@@ -47,11 +48,7 @@ async function am(path, { method = 'GET', body } = {}) {
     const text = await r.text();
     let json;
     try { json = JSON.parse(text); } catch { json = { error: text.slice(0, 300) }; }
-    if (!r.ok || json.success === false) {
-      const msg = json.error?.message || json.error || json.message || r.statusText;
-      throw new Error(`AdManage ${method} ${path.split('?')[0]}: ${typeof msg === 'string' ? msg : JSON.stringify(msg)}`);
-    }
-    return json;
+    return checkAdManage(path, method, r, json);
   }
 }
 
@@ -244,9 +241,10 @@ router.post('/draft', async (req, res) => {
         method: 'POST',
         body: { adSetId: source.adSetId, accountId, copyCount: 1, targetCampaignId: campaignId, newName: ad.adName,
                 initialStatus: 'ACTIVE', deepCopy: false, workspaceId: account.workspaceId },
+      }).catch(error => {
+        throw new Error(`Copy ${created.length + 1} of ${ads.length} for "${ad.adName}" in ${campaign.campaignName} (source ${source.adSetId}) was not confirmed. ${error.message}. Check Meta before retrying.`);
       });
-      const id = r.results?.[0]?.newAdSetId;
-      if (!id) throw new Error(`copying the ad set for "${ad.adName}" did not return an ad set id${r.results?.[0]?.error ? `: ${r.results[0].error}` : ''}`);
+      const id = r.results[0].newAdSetId;
       created.push({ adName: ad.adName, adSetId: id });
     }
 
@@ -274,6 +272,7 @@ router.post('/draft', async (req, res) => {
       },
     });
     const draftId = draft.draftId || draft.data?.id;
+    if (!draftId) throw new Error('No draft ID returned. Check AdManage before retrying.');
     const draftUrl = draft.draftUrl || `https://admanage.ai/ingestDraft?draftId=${draftId}&businessId=${encodeURIComponent(accountId)}`;
     res.json({ draftId, draftUrl, source: { id: source.adSetId, name: source.name, status: source.status }, adSets: created });
   } catch (e) {

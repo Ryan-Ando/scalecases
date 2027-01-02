@@ -285,7 +285,7 @@ export default function AdManageLaunch({ brand, state, picked, onUnpick, onPick,
       ads.forEach(a => onUnpick(a.pick));
     } catch (e) {
       note(`✗ ${e.message}`);
-      if (e.data?.adSets?.length) note(`Empty ad sets already created (no spend): ${e.data.adSets.map(s => s.adName).join(', ')}`);
+      if (e.data?.adSets?.length) note(`Confirmed copies: ${e.data.adSets.map(s => s.adName + ' (' + s.adSetId + ')').join(', ')}. Check these before retrying.`);
     } finally { setBusy(false); }
   }
 
